@@ -1,4 +1,4 @@
-// 豆包 1.1.3.7 x64 的只读探针。仅 --query 会向已有服务查询状态。
+// 豆包 1.1.3.7 x64 的只读探针。Wine 实验版单独编译，见 README.md。
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <bcrypt.h>
@@ -38,7 +38,14 @@ bool matches_build(HANDLE file) {
     return status >= 0 && std::memcmp(digest, kDigest, sizeof(digest)) == 0;
 }
 
-int inspect(HMODULE dll, bool query) {
+using SimpleMessage = int(WINAPI*)(const char*, int, int, int);
+constexpr int kQueryVoiceState = 0x3ee;
+
+#ifdef WIND_VOICE_WINE_TRIAL
+#include "wine_trial.h"
+#endif
+
+int inspect(HMODULE dll, const wchar_t* option) {
     const char* required[] = {
         "RpcPipe_VoiceControlV2", "RpcPipe_PeekVoiceCommitExUtf8",
         "RpcPipe_CompleteVoiceCommitEx", "RpcPipe_VoiceCleanupV2",
@@ -49,22 +56,25 @@ int inspect(HMODULE dll, bool query) {
             return 4;
         }
     }
-    using SimpleMessage = int(WINAPI*)(const char*, int, int, int);
     auto message = reinterpret_cast<SimpleMessage>(GetProcAddress(dll, "RpcPipe_SimpleMessage"));
     if (!message) {
         std::fputs("missing_export=RpcPipe_SimpleMessage\n", stderr);
         return 4;
     }
     std::puts("rpc_exports=ok");
-    if (!query) {
+    if (!option) {
         return 0;
     }
     if (!WaitNamedPipeA(kRpcPipe, 300)) {
         std::fprintf(stderr, "pipe_unavailable=%lu\n", GetLastError());
         return 5;
     }
+#ifdef WIND_VOICE_WINE_TRIAL
+    if (std::wcscmp(option, L"--query") != 0) {
+        return run_trial(dll, message, std::wcscmp(option, L"--trial-cancel") == 0);
+    }
+#endif
     // 同版 tsf-oime-core 的 QueryServerVoiceState 只接受低 16 位范围内的结果。
-    constexpr int kQueryVoiceState = 0x3ee;
     const int state = message(kRpcPipe, kQueryVoiceState, 0, 0);
     if (state < 0 || state > 0xffff) {
         std::fprintf(stderr, "query_failed=%d\n", state);
@@ -77,7 +87,13 @@ int inspect(HMODULE dll, bool query) {
 
 int wmain(int argc, wchar_t** argv) {
     static_assert(sizeof(void*) == 8, "Build for x64");
-    if (argc < 2 || argc > 3 || (argc == 3 && std::wcscmp(argv[2], L"--query") != 0)) {
+    const wchar_t* option = argc == 3 ? argv[2] : nullptr;
+    bool valid = !option || std::wcscmp(option, L"--query") == 0;
+#ifdef WIND_VOICE_WINE_TRIAL
+    valid = valid || std::wcscmp(option, L"--trial-cancel") == 0
+                  || std::wcscmp(option, L"--trial-stop") == 0;
+#endif
+    if (argc < 2 || argc > 3 || !valid) {
         std::fputs("usage: doubao_probe <absolute DLL path> [--query]\n", stderr);
         return 1;
     }
@@ -104,7 +120,7 @@ int wmain(int argc, wchar_t** argv) {
         std::fprintf(stderr, "load_failed=%lu\n", error);
         return 3;
     }
-    const int result = inspect(dll, argc == 3);
+    const int result = inspect(dll, option);
     FreeLibrary(dll);
     return result;
 }

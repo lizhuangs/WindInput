@@ -1,6 +1,6 @@
 # 豆包输入法语音状态探针
 
-独立的 x64 测试程序，不接入 WindInput，也不启动豆包服务。无选项时校验正式安装的 DLL 并解析导出。加 `--query` 时向同一环境中已经运行的豆包服务发出一次状态查询。探针不请求开始录音、不读取识别文本、不提交内容。
+默认构建是独立的只读 x64 测试程序，不接入 WindInput，也不启动豆包服务。无选项时校验正式安装的 DLL 并解析导出。加 `--query` 时向同一环境中已经运行的豆包服务发出一次状态查询。默认构建不请求录音、不读取识别文本、不提交内容。文末的联网实验需要另外编译。
 
 ## 已验证的范围
 
@@ -10,7 +10,7 @@
 | 同上，在同一前缀启动豆包 1.1.3.7 的 ImeService | 20 个独立探针进程各查询一次，均返回 `voice_state=0x0000` |
 | Windows x64，原生豆包 1.1.3.7 服务 | 同样 20 次均返回 `voice_state=0x0000` |
 
-Linux 服务测试使用独立网络命名空间，仅有关闭的回环接口，禁用 Wine 的 PulseAudio、ALSA 和 OSS 驱动。未测试 Windows 安装程序在 Wine 下安装、普通 Linux 桌面、录音、联网识别或上屏。仅凭零值不能区分空闲、功能未开启或其他内部状态。不要把它当作录音可用标志。
+第一阶段 Linux 服务测试使用独立网络命名空间，仅有关闭的回环接口，禁用 Wine 的 PulseAudio、ALSA 和 OSS 驱动。未测试 Windows 安装程序在 Wine 下安装、普通 Linux 桌面或上屏。仅凭零值不能区分空闲、功能未开启或其他内部状态。不要把它当作录音可用标志。
 
 ## 编译
 
@@ -66,4 +66,53 @@ python scripts/voice/check_probe.py "$out/doubao_probe.exe" $dll --service runni
 
 - 正式安装的 `doubaoime-rpc-new.dll` SHA-256 为 `97b233b8cf15617b954d6820acb3594cbde9963d8fb4be1be674b4f26093ba95`。导出表证据为 `ev_127245505a439e605a1c4276e7188cb3164832dc233345d6803f807fa46666e6`。安装包解压流中的原始切片哈希不同。
 - 同版 `tsf-oime-core.dll` 导入表证据为 `ev_3531d82313cfe400470a1e1f6949a74d9ee19fd224ea6f0c230c257076531c2c`。结合 MSVC 反汇编，引用 `QueryServerVoiceState` 的函数位于 RVA `0x39950`，调用点 `0x399A3` 经 `0xE804D` 跳到 IAT `0x1D9928` 的 `RpcPipe_SimpleMessage`，参数为管道名、`0x3EE`、0、0。调用方按无符号数排除大于 `0xFFFF` 的结果。
-- 同版 RPC DLL 中 `RpcPipe_VoiceControlV2` 在 RVA `0x241D0` 跳转到 V1 入口 `0x23DC0`。该函数涉及请求与响应缓冲区，尚未确认消息结构。下一步对照真实编辑宿主的启动和取消路径，查明录音由哪一端发起、是否依赖焦点及如何可靠取消。详见[语音设计](../../docs/design/voice-input.md)。
+- 同版 RPC DLL 中 `RpcPipe_VoiceControlV2` 在 RVA `0x241D0` 跳转到 V1 入口 `0x23DC0`。该函数涉及请求与响应缓冲区，尚未确认消息结构。详见[语音设计](../../docs/design/voice-input.md)。
+
+## 第二阶段 · Wine 专用联网实验
+
+**只在一次性测试环境运行。** 此实验会启动豆包服务、注册同版 TSF、尝试录音并向豆包发送合成语音及客户端联网所需信息。不要使用个人前缀、真实麦克风、日常桌面或个人账号。不要直接运行实验版探针。普通停止和取消消息可能无效，必须通过独立 PID 命名空间回收整个前缀内的进程。
+
+### 编译与准备
+
+在前述开发者 PowerShell 中额外构建两个文件。实验探针使用 Windows 子系统，避免弹出的控制台夺走测试编辑框焦点。
+
+```powershell
+cl.exe /nologo /utf-8 /std:c++17 /EHsc /W4 /MT /O2 "/Fo$out/host.obj" "/Fe$out/wine_host.exe" scripts/voice/wine_host.cpp
+cl.exe /nologo /utf-8 /std:c++17 /EHsc /W4 /MT /O2 /DWIND_VOICE_WINE_TRIAL "/Fo$out/lab.obj" "/Fe$out/lab.exe" scripts/voice/doubao_probe.cpp /link /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup
+```
+
+使用已启用 `zh_CN.UTF-8` 的 Linux 测试机，Python 3.9+、Wine x64、Xvfb、PulseAudio 和 util-linux。准备独立前缀，放置以下文件。不要包含用户数据。
+
+- `drive_c/DoubaoIME/versions/v1.1.3.7/` 放用户同版 x64 安装文件，含 `ImeService.exe`、`tsf-oime-core.dll`、`doubaoime-rpc-new.dll`、依赖 DLL、`files` 和 `Assets`。脚本校验三个关键文件的 SHA-256。
+- `drive_c/wine_host.exe` 和 `drive_c/lab.exe` 为上面编译的文件。使用默认关闭全局语音快捷键的配置，确保前缀内没有服务运行。
+- 只使用隔离显示器。音频服务必须禁用默认启动脚本和硬件探测。只加载私有 Unix socket、名为 `test_out` 的空输出设备和从其 monitor 重映射的 `synthetic` 音源。脚本检查设备名，不能证明外部音频路由的来源。
+
+示例命令在仓库根目录运行。将 `WINEPREFIX` 指向前述测试前缀，音频服务只用于本轮。测试后关闭音频服务并清理测试前缀和临时目录。
+
+```bash
+export LC_ALL=zh_CN.UTF-8
+export WINEDLLOVERRIDES='mscoree,mshtml,winemenubuilder.exe,winealsa.drv,wineoss.drv,winedbg.exe=d'
+export PULSE_RUNTIME_PATH="$(mktemp -d)"
+export PULSE_SERVER="unix:$PULSE_RUNTIME_PATH/native" PULSE_SOURCE=synthetic PULSE_SINK=test_out
+pulseaudio -n --daemonize=yes --exit-idle-time=-1 \
+  -L "module-native-protocol-unix socket=$PULSE_RUNTIME_PATH/native" \
+  -L 'module-null-sink sink_name=test_out rate=16000 channels=1 channel_map=mono' \
+  -L 'module-remap-source master=test_out.monitor source_name=synthetic'
+xvfb-run -a unshare --user --map-root-user --mount --pid --mount-proc --fork --kill-child \
+  python3 scripts/voice/run_trial.py --allow-online-synthetic stop synthetic.wav
+```
+
+单独测试取消时把 `stop synthetic.wav` 替换为 `cancel`。取消测试仍会请求启动录音。宿主创建空白文档，等待真实前台窗口、编辑框和 TSF 文档焦点一致，失焦后退出。宿主没有实现 `ITextStoreACP`，不可用来验证真实写入。脚本结束时由 PID 命名空间回收子进程，不能据此推断服务自行停录。
+
+### 结果解释
+
+| 观察位置 | 同版实测 |
+|---|---|
+| `ImeService.exe` RVA `0x8CF790` | 收到按下 `0x3EF`、松开 `0x3F0`、取消 `0x3F5` |
+| `0x83FB3D`、`0x83E72D` | 全局借用输入法时激活返回 `0x80004001`，随后切换超时。[Wine 9.0 源码](https://github.com/wine-mirror/wine/blob/wine-9.0/dlls/msctf/inputprocessor.c#L728-L735) 中该方法返回 `E_NOTIMPL`。中文环境下改由测试宿主调用 [ActivateLanguageProfile](https://learn.microsoft.com/en-us/windows/win32/api/msctf/nf-msctf-itfinputprocessorprofiles-activatelanguageprofile)，可回读配置并确认已加载豆包模块 |
+| `0x8D4962`、`0x8D64F6` | 宿主就绪后，断网时进入网络预检拒绝分支，联网时进入预录音分支 |
+| `0x902207` | 隔离调试时，流式更新的输入参数匹配合成样本的三个预设片段。探针没有从结果接口取得这些片段 |
+| `0x8CF8AC` | 预录音后松开与取消均提前返回，结果为零。不能把传输成功解释为结束录音 |
+| RPC DLL RVA `0x221D0` | 旧版 Peek 接受管道名、会话号输出、UTF-8 缓冲区和容量。使用同版 TSF 的容量 `0x40001`。仅检查长度与会话号是否一致，立即清零缓冲区，不输出文本或确认提交 |
+
+本次两种实验均得到 `observed_mask=0x0000 end_rc=0 after=0 pending_bytes=0`，退出码 **10**。退出码 7 表示缺少 Wine 或指定音源，8 表示初始占用或读取失败，9 表示过程中出现错误，10 表示未观察到预期结果。即使为 0 也只代表观测到候选信号，不能证明文本归属、最终上屏或录音设备释放。服务端分支由单独的运行时调试确认，脚本本身不检查服务内存。

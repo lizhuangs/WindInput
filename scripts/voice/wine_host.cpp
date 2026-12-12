@@ -1,0 +1,145 @@
+// 在独立 Wine 桌面建立一个空白 TSF 文档，供语音启动条件测试使用。
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <msctf.h>
+#include <wrl/client.h>
+
+#include <cstdio>
+
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "uuid.lib")
+
+namespace {
+using Microsoft::WRL::ComPtr;
+
+bool check(const char* stage, HRESULT hr) {
+    if (hr == S_OK) {
+        return true;
+    }
+    std::fprintf(stderr, "%s=0x%08lX\n", stage, static_cast<unsigned long>(hr));
+    return false;
+}
+
+bool activate_profile() {
+    ComPtr<ITfInputProcessorProfiles> profiles;
+    if (!check("profiles", CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr,
+                                            CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&profiles)))) {
+        return false;
+    }
+    CLSID service{};
+    GUID profile{};
+    CLSIDFromString(L"{9D2B2E2B-3C93-4D2F-9D35-6EEB85F0D2B0}", &service);
+    CLSIDFromString(L"{2B4D4B3A-4D4F-4C0A-8E66-7F771A2B9C10}", &profile);
+    LANGID lang = 0;
+    constexpr LANGID chinese = MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED);
+    if (!check("language", profiles->GetCurrentLanguage(&lang)) || lang != chinese) {
+        std::fputs("zh_CN_required\n", stderr);
+        return false;
+    }
+    GUID active{};
+    return check("activate_profile", profiles->ActivateLanguageProfile(service, lang, profile))
+        && check("read_profile", profiles->GetActiveLanguageProfile(service, &lang, &active))
+        && lang == chinese && IsEqualGUID(active, profile)
+        && GetModuleHandleW(L"tsf-oime-core.dll") != nullptr;
+}
+
+int run_document(ITfThreadMgr* manager, TfClientId client, HWND window) {
+    ComPtr<ITfDocumentMgr> doc, previous;
+    ComPtr<ITfContext> context;
+    TfEditCookie cookie{};
+    // 空上下文仅用于观察焦点准入，不能用来验证文本写入。
+    if (!check("document", manager->CreateDocumentMgr(&doc))
+        || !check("context", doc->CreateContext(client, 0, nullptr, &context, &cookie))
+        || !check("push", doc->Push(context.Get()))) {
+        return 4;
+    }
+    if (!check("associate", manager->AssociateFocus(window, doc.Get(), &previous))) {
+        doc->Pop(TF_POPF_ALL);
+        return 4;
+    }
+    int result = 5;
+    bool ready = false;
+    constexpr UINT_PTR timer = 1;
+    const auto deadline = GetTickCount64() + 30000;
+    if (SetTimer(window, timer, 250, nullptr)) {
+        MSG msg{};
+        while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+            if (msg.hwnd == window && msg.message == WM_CLOSE) {
+                break;
+            }
+            if (msg.hwnd == window && msg.message == WM_TIMER && msg.wParam == timer) {
+                if (GetTickCount64() >= deadline) {
+                    break;
+                }
+                if (!ready) {
+                    SetForegroundWindow(window);
+                    SetFocus(window);
+                    if (!check("set_focus", manager->SetFocus(doc.Get()))) {
+                        break;
+                    }
+                }
+                ComPtr<ITfDocumentMgr> current;
+                if (GetForegroundWindow() != window || GetFocus() != window
+                    || manager->GetFocus(&current) != S_OK || current.Get() != doc.Get()) {
+                    if (ready) {
+                        std::fputs("focus_lost\n", stderr);
+                        result = 6;
+                        break;
+                    }
+                    continue;
+                }
+                if (!ready) {
+                    ready = true;
+                    result = 0;
+                    std::puts("host_focus=ready");
+                    std::fflush(stdout);
+                }
+                continue;
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        KillTimer(window, timer);
+    }
+    ComPtr<ITfDocumentMgr> detached;
+    manager->AssociateFocus(window, previous.Get(), &detached);
+    manager->SetFocus(nullptr);
+    doc->Pop(TF_POPF_ALL);
+    return result;
+}
+
+int run() {
+    ComPtr<ITfThreadMgr> manager;
+    TfClientId client{};
+    if (!check("manager", CoCreateInstance(CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
+                                           IID_PPV_ARGS(&manager)))
+        || !check("activate", manager->Activate(&client))) {
+        return 2;
+    }
+    int result = 3;
+    if (activate_profile()) {
+        HWND window = CreateWindowExW(0, L"EDIT", L"", WS_VISIBLE | WS_OVERLAPPEDWINDOW | ES_MULTILINE,
+                                      10, 10, 500, 300, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (window) {
+            result = run_document(manager.Get(), client, window);
+            DestroyWindow(window);
+        }
+    }
+    manager->Deactivate();
+    return result;
+}
+} // namespace
+
+int main() {
+    if (!GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version")) {
+        std::fputs("wine_required\n", stderr);
+        return 1;
+    }
+    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) {
+        return 2;
+    }
+    const int result = run();
+    CoUninitialize();
+    return result;
+}

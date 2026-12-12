@@ -1,6 +1,6 @@
 # WindInput 语音输入设计（Linux 优先）
 
-状态为接口验证中。[独立探针](../../scripts/voice/README.md) 已在 Linux Wine 与 Windows 查询豆包输入法 1.1.3.7 的语音状态。首个端到端验收目标是在 Linux 的 Fcitx5 输入框中，按一次快捷键说话，再按一次结束，原输入框只收到一次最终文本。百度 6.2.1.16 留作独立研究项。
+状态为接口验证中。[独立探针](../../scripts/voice/README.md) 已在 Linux Wine 与 Windows 查询豆包输入法 1.1.3.7 的语音状态。Linux 隔离测试宿主已触发录音并观察到合成语音的流式识别，停止、取消和最终文本交付尚未通过。维持后端禁用。首个端到端验收目标是在 Linux 的 Fcitx5 输入框中，按一次快捷键说话，再按一次结束，原输入框只收到一次最终文本。百度 6.2.1.16 留作独立研究项。
 
 ## 1. 接口证据与边界
 
@@ -20,21 +20,35 @@
 
 | 豆包导出名 | 待验证的用途 |
 |---|---|
-| `RpcPipe_SimpleMessage` | 已验证查询编号 `0x3EE` 可返回状态值，各位含义待核实 |
+| `RpcPipe_SimpleMessage` | `0x3EE` 查询、`0x3EF` 按下、`0x3F0` 松开、`0x3F5` 取消。当前录音会话中后三者的返回码均不足以确认动作生效 |
 | `RpcPipe_VoiceControlV2`、`RpcPipe_VoiceControlV1` | 控制会话，核实启动、停止、取消分别由哪一端发起，以及是否必须提供 TSF 编辑上下文 |
 | `RpcPipe_PeekVoiceCommitExUtf8`、`RpcPipe_PeekVoiceCommitUtf8` | 领取待提交文本，核实会话号、长度单位、缓冲区所有权和重复读取语义 |
 | `RpcPipe_CompleteVoiceCommitEx`、`RpcPipe_AckVoiceCommit`、`RpcPipe_AckVoiceCommitAnnounce` | 区分通知确认与提交结果，按实测协议选择，禁止猜测调用顺序或全调一遍 |
 | `RpcPipe_VoiceCleanupV2`、`RpcPipe_VoiceCleanupV1` | 核实取消、超时、未提交结果的回收行为 |
 
-补充字符串观察来自上述切片，独立于 REA 导入导出表。服务中有 `slot_PeekVoiceCommit`、`slot_AckVoiceCommit keep pending` 和音频 WebSocket 地址。TSF 中有 `VoiceControl target rejected: invalid edit session.` 和外部编辑拒绝提示。由此推测豆包会校验编辑目标，并可能保留未确认结果。未确认函数原型、权限、录音归属、网络协议、部分结果能力及 Wine 兼容性。不能据地址推断存在可独立调用的 Linux 云接口。
+补充字符串观察来自上述切片，独立于 REA 导入导出表。服务中有 `slot_PeekVoiceCommit`、`slot_AckVoiceCommit keep pending` 和音频 WebSocket 地址。TSF 中有 `VoiceControl target rejected: invalid edit session.` 和外部编辑拒绝提示。由此推测豆包会校验编辑目标，并可能保留未确认结果。不能据地址推断存在可独立调用的 Linux 云接口。
 
 ## 2. Linux 首轮可行性验证
 
-在 WSL2 Ubuntu 24.04、Wine 9.0 x64、Xvfb 下，同版服务能在断网、关闭 Wine 音频驱动、没有豆包 TSF 编辑宿主的环境中响应查询。Linux 与 Windows 各 20 次查询均返回 `0x0000`。此结果只覆盖一个状态，不代表服务已具备录音、识别或提交能力。仍需按以下顺序验证。
+在 WSL2 Ubuntu 24.04、Wine 9.0 x64、Xvfb 下，同版服务能在断网、关闭 Wine 音频驱动、没有豆包 TSF 编辑宿主的环境中响应查询。Linux 与 Windows 各 20 次查询均返回 `0x0000`。联网后即使已出现流式识别，查询也可能始终返回零。能力探测不得以查询成功、状态为零或 RPC 返回零判定可用。
+
+### 第二阶段结论
+
+| 实验 | 观察 | 设计影响 |
+|---|---|---|
+| 无 TSF 编辑宿主，默认配置 | 启动进入全局语音引导 | 仅加载 RPC DLL 无法完成验证 |
+| 启用全局语音，打开空白编辑器 | 豆包尝试临时切换输入法，`ActivateProfile` 返回 `E_NOTIMPL`，等待后超时 | 停止依赖 Wine 自动切换 |
+| 中文环境中注册同版 TSF，使用 `ActivateLanguageProfile`，关联空白文档并取得焦点 | 断网时进入网络预检，联网时进入录音及流式更新 | 保留专用测试宿主，尚未验证普通 Linux 桌面与真实应用焦点共存 |
+| 独立 PulseAudio，只输入合成普通话 | 观察到更新包含“你好”“星期三”“语音输入”三个预设片段 | 确认识别发生，未证明探针能领取文本 |
+| 录音后的松开或取消 | 服务提前返回，旧版 Peek 未获得待交付文本 | 禁止据此确认停录或发送成功回执。每轮销毁实验进程空间 |
+
+下一步首先对照原 TSF 客户端在活跃会话中的控制与通知顺序，核实 `VoiceControlV2`、`PeekVoiceCommitExUtf8` 和 `CompleteVoiceCommitEx` 的关联标识、结果归属、失败回执与停止确认。无法用接口可靠结束会话时不接入 Fcitx5。调试时看到的中间文本不能用作生产输入源。
+
+### 剩余验收
 
 1. 在隔离测试环境用正常安装的同版豆包与可编辑测试框，观察原客户端一次开始、停止、取消和提交。对照调用方和被调方确认 ABI、结构大小、会话来源、结果有效期及确认语义。记录事件顺序与长度，不记录文本和音频。没有原型证据时不直接调用 DLL。
 2. 在 Linux 独立 Wine 前缀内运行用户安装的豆包及 x64 辅助进程，先验证服务、麦克风、正常授权和 RPC 初始化。关闭原客户端全局快捷键，确保 WindInput 保持焦点。只允许已验证版本，加载用户安装目录中的原组件，不分发安装包内文件。
-3. 在没有豆包 TSF 宿主的情况下验证能否开始、停止、取回最终文本并结束会话。必须证明豆包不会自行向前台窗口写字或覆盖剪贴板，取消后录音指示消失。先用测试音源，实际联网与录音前提示数据去向并征得同意。
+3. 对照独立 RPC 与专用 TSF 宿主两条路径，验证开始、停止、取回最终文本并结束会话。必须证明豆包不会自行向前台窗口写字或覆盖剪贴板，取消后录音指示消失。先用测试音源，实际联网与录音前提示数据去向并征得同意。
 4. 若原生可用而 Wine 失败，记录首个失败阶段。若要求真实 TSF 上下文、抢焦点或不能可靠停止，关闭该后端。可另行评估厂商授权的 Linux SDK 或流式服务，需单独确认接口和成本，不能算作豆包输入法接口验收通过。百度也需独立通过同样的验证。
 
 ## 3. 进程与协议

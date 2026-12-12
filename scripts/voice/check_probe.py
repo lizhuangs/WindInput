@@ -41,6 +41,8 @@ def main():
 
     path = windows_path(dll)
     check(1, rb"^usage:", path, "--start")
+    check(1, rb"^usage:", path, "--trial-stop")
+    check(1, rb"^usage:", path, "--trial-cancel")
     check(1, rb"^absolute_drive_path_required", "relative.dll")
     with tempfile.TemporaryDirectory(dir=drive) as temp:
         fake = Path(temp) / "invalid.dll"
