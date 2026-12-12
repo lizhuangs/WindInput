@@ -1,5 +1,7 @@
 # 豆包输入法语音验证
 
+开发版使用说明见下方 Windows 原生听写与 [Linux Fcitx5 听写](LINUX.md)。[开发记录](../../docs/design/voice-integration-log.md)列出测试范围、遇到的问题和处理方法。本文后半部分的旧 RPC 探针仅用于复现实验。
+
 ## Windows 原生听写
 
 `windows_capture.exe` 是独立的单次听写宿主。需要已安装并运行的豆包输入法、本机可用的麦克风和豆包的右 Alt 长按说话快捷键。已在 Windows x64 与豆包 1.1.3.7 实测。它会在自己的前台 RichEdit 中激活豆包，豆包按自身设置处理录音和联网识别。

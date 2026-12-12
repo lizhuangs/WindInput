@@ -7,11 +7,35 @@
 - 正式版和开发版分开安装。保留正式版、豆包及原有语言列表。在独立的 WindInputDev 目录放置服务、系统数据、设置程序、两个架构的开发版 TSF 与 x64 听写宿主。没有复制个人词库或替换默认输入法。开发版的两个 TSF 均注册到各自位数的系统 IME 目录，注册表使用独立安装根目录。复查语言列表含三个配置，两个清风服务可以同时运行。
 - 本机 Visual Studio 版本与开发脚本指定的生成器不同，使用已安装的 Visual Studio 18 单独配置 CMake。Rust 1.94 编译现有 `handle_temp.rs` 的 `if let` 匹配守卫失败，错误为 E0658。首次试装使用同版本正式版的核心程序副本加 `_dev` 文件名，变体按文件名分流。另装最小 Rust 1.96 工具链，保留默认工具链，独立语法检查通过。
 - 开发版的 `[keys.key_actions]` 绑定 `ctrl+shift+f8`。操作顺序为切到清风开发版、点空白编辑位置、按快捷键、在独立听写框内长按右 Alt、松开停录、核对后按 Enter 确认。Esc 放弃。要关闭请删除该自定义绑定。宿主路径必须匹配注册的安装目录。启动听写需要本机豆包服务，豆包会使用其所选的音频设备与网络连接。
-- 原文档回填依赖 TSF 可写编辑会话。RichEdit 测试覆盖固定文本与此前手动听写的插入位置。开发版快捷键经真实宿主的测试另计。使用独立浏览器配置和本地空白页，限定测试窗口和固定文字。关屏程序占据前台时，系统激活和 Orca 恢复窗口均失败。测试在发送按键前退出，不打断关屏、不对其它窗口发送输入。不得将此轮记为 Edge、Chrome、记事本等应用通过。
+- 原文档回填依赖 TSF 可写编辑会话。RichEdit 测试覆盖固定文本与此前手动听写的插入位置。真实应用测试使用独立浏览器配置和临时文档，仅允许对带测试标记的前台窗口发送按键。关屏程序占据前台时，系统激活和 Orca 恢复窗口均失败。测试在发送按键前退出，保留关屏状态。
+- Rust 1.96 现已在本机以 `dev-variant` 编译服务、扩展宿主与同步程序。第一次热替换遇到旧程序文件被占用，启用开发版专属 InstallerRunning 标志并等待旧进程退场后完成替换，随后清除标志，逐个核对文件哈希并确认服务重启。设置程序仍使用同版发行程序的独立副本。
+- 独立的开发版管道测试按 TSF 帧格式发送焦点和 Ctrl+Shift+F8，在同一测试客户端收到 CMD_CONSUMED 和 CMD_SHELL_EXEC。核对安装路径、单个参数 `--wind-tsf`、空 verb 与 show，通过后发送失焦，不执行启动请求。原生 CTest 35 项、听写状态机通过。关屏期间 Edge、Chrome 独立配置与记事本临时文档都未取得前台，已关闭测试窗口。没有操作日常聊天窗口或录制环境音。
 
 ## Linux
 
 - 默认 WSL 发行版缺少 VHDX，改用可启动的 Ubuntu 24.04 发行版。过期的 apt 包索引产生 404，刷新独立索引后将依赖解包到构建缓存。挂载 overlay 失败，改为在用户、挂载、PID 命名空间中绑定私有依赖。原有 15 项 CTest 通过，Fcitx5 模块可链接。可选 Wayland 面板缺少依赖时跳过。WSL 报告的无效 Windows PATH 条目与编译无关。
 - 合成测试仅在 Xvfb 和独立 PulseAudio 上运行，音源为从空输出 monitor 重映射的 synthetic，禁用 Wine 的 ALSA、OSS 回退。Wine 9 初始化受自定义 TMPDIR 影响，取消该变量后恢复。手动解包缺少安装触发器生成的 zlib1.dll，补齐同包的 x64 文件并运行 wineboot 后才能完成前缀初始化。
 - 中文语言配置可通过 ActivateLanguageProfile 激活。旧 RPC 实验中，开始、停止的返回码均为 0，状态掩码和待取字节数均为 0。不能用这些值确认停录或提交。测试命名空间退出时回收全部进程。
-- X11 收到了右 Alt 的两个方向。[Wine 9 的按键管理器](https://github.com/wine-mirror/wine/blob/wine-9.0/dlls/msctf/threadmgr.c#L735-L764) 没有完成投递。[编辑会话要求文本存储](https://github.com/wine-mirror/wine/blob/wine-9.0/dlls/msctf/context.c#L192-L235)。实验宿主补充 ITextStoreACP，直接查询 ITfKeyEventSink 返回 E_NOINTERFACE，改由 ITfKeystrokeMgr 的 AdviseKeyEventSink 接收注册。按下后出现豆包小窗，Xvfb 中焦点随之转移。后续验证须区分启动、松键、收到完整文字和服务退场。
+- X11 收到了右 Alt 的两个方向。[Wine 9 的按键管理器](https://github.com/wine-mirror/wine/blob/wine-9.0/dlls/msctf/threadmgr.c#L735-L764) 没有完成投递。[编辑会话要求文本存储](https://github.com/wine-mirror/wine/blob/wine-9.0/dlls/msctf/context.c#L192-L235)。实验宿主补充 ITextStoreACP，直接查询 ITfKeyEventSink 返回 E_NOINTERFACE，改由 ITfKeystrokeMgr 的 AdviseKeyEventSink 接收注册。按下后出现豆包小窗，Xvfb 中焦点随之转移。最终方案不需要额外的 COM 转发器。
+- `xdotool keydown Alt_R` 同时发出了左、右 Alt。最初观察到的 178×45 窗口是工具栏。改为在专用 Xvfb 中经 XTest 发送单个右 Alt 键码，出现语音波形和豆包采音流，松键后该流消失。内置空输出设备自身的 monitor 流始终存在，不能按总流数判断。服务弹出 OimeDirectUIWindow 时仅在隔离桌面重新聚焦测试框，普通探针仍在失焦时退出。
+- Wine 的 GetActiveView 和 Range::Clone 存在未实现分支，直接写入测试文本存储不稳定。改用豆包在独立 Wine 桌面提供的剪贴板回退。只在新建的带认证 Xvfb 中运行，全新会话开始时拒绝已有 Unicode 文本，取松键后的新结果。旧 Peek 仍未得到稳定结果。早期合成样本并非每轮都产生文本，改用本地中文语音合成器生成测试样本。验证三个预设片段，测试与产品日志均不打印正文。
+- Fcitx5 固定文字测试最初对启动时间的假设过短。将 DBus 依赖移出模拟宿主的启动路径，并有界等待最终结果。测试覆盖按键重复、停止、Esc、reset、敏感状态与换框。16 项 CTest 通过，独立优化构建使用 `-Wall -Wextra -Werror`。gcov 测得 `VoiceSession.cpp` 行覆盖率 90.22%，仅限这个源文件。补齐 fcitx5-modules-dev 和 GIO 的开发依赖后，含 Wayland、GNOME 的 Release 构建及独立 DBus 测试通过。
+- 连续验证中曾在第 3、11 次出现启动失败，诊断显示分别有宿主不可用和服务提前退出的情况。增加 Xvfb 主动退出、继承信号掩码复位、Wine 桌面初始化检查和启动前一次有界重试。发送录音按键后绝不自动重录。
+
+### 最终回归
+
+在 WSL 的私有 DBus、Xvfb 和合成音源中加载带 Wayland、GNOME 支持的 Release 插件。使用打包的 Fcitx5 前端和独立脚本，本轮不启动 Linux Rust 服务，普通打字与词库行为不在此项测试内。这里的开发包匹配常规清风服务的端点，没有另建 Linux 输入法身份。
+
+| 范围 | 结果 |
+|---|---|
+| 一轮按键启动、采音后 Esc 取消 | 采音流消失，无提交 |
+| 连续 20 轮快捷键启动、播放同一合成音频、再次按键停止 | 20 轮全部拿到且仅拿到一次最终结果，三个预期片段均匹配，未发现残留采音 |
+| 快捷键到首次检测到豆包采音流 | P50 为 7.11 秒，P95 为 7.49 秒 |
+| 第二次按键到收到最终结果 | P50 为 1.17 秒，P95 为 1.27 秒 |
+| 脚本测试 | 8 项 Python 离线测试、私有总线固定文本测试和 `--allow-online-synthetic` 的取消与上屏测试通过 |
+| 解包验证 | SHA-256 匹配，动态库解析通过，GTK 3 的 YAD 和 Qt 5 的 QLineEdit 在 X11 上用固定文本与合成语音均能在 A、B 两字符之间准确插入一次 |
+| xterm | XIM 接入下固定文字与解包后的合成语音均通过，读取端为只读一行的测试程序，不把转写送入命令解释器 |
+
+耗时用单调时钟、就近秩统计，包含测试客户端的轮询间隔。每次都会启动独占 Wine 环境，首键后需等到“正在听写”。指标只适用于本次环境和样本，不代表开放语料准确率。尚未覆盖实体 Linux 桌面、真实麦克风、Wayland 合成器交互、PipeWire、Linux 浏览器或同时进行普通组字的场景。
+
+搭建窗口用例时，手工解包的 Qt 缺少 xcb 插件搜索路径，补齐运行时路径后恢复。xterm 在只映射根用户的命名空间内无法设置伪终端组，测试将 xterm 放在映射为普通用户的子命名空间中运行。开发包不携带这些测试依赖。

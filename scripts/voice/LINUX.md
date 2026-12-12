@@ -1,0 +1,87 @@
+# Linux 豆包语音输入开发版
+
+本功能默认关闭。使用 WindInput 的 Fcitx5 模块、独立 Wine 9 x64 前缀与用户自备的豆包输入法 1.1.3.7。按键由 Fcitx5 接收，无需在日常桌面切换到豆包。豆包会录制所选输入设备并联网识别。只在接受这种处理、确认设备正确的情况下启用。前缀保留第三方客户端的本地状态，按个人数据管理。
+
+## 使用开发包
+
+适用于 Ubuntu 24.04 x86_64，需另装同版清风服务与 Fcitx5。开发包包含插件、配置描述、听写脚本与本仓编译的 Wine 宿主。它不包含第三方程序、词库或已初始化前缀。校验后解压到新的用户目录，检查下节运行依赖，再按“仅对当前会话试用”操作。
+
+```sh
+file=windinput-voice-0.137.0-beta.1-ubuntu24.04-amd64.tar.gz
+sha256sum -c "$file.sha256"
+root="$HOME/.local/opt/windinput-voice"
+mkdir -p "$HOME/.local/opt"
+mkdir "$root" && tar -xzf "$file" -C "$root"
+ldd "$root/lib/fcitx5/libwindinput.so"
+```
+
+## 准备程序
+
+- 验证环境为 Ubuntu 24.04 x86_64、Fcitx5 5.1.7、Wine 9、PulseAudio 16.1。需要有 `zh_CN.UTF-8`、Python 3.11+、`pactl`、`Xvfb`、`xauth`、`xdotool`、`libXtst.so.6`、`libX11.so.6`、`unshare`、Wine x64 和 wineserver。PipeWire 需提供 PulseAudio 兼容服务，未在实体机验收。用户命名空间、挂载命名空间和 PID 命名空间必须可用。受限系统上若不能建立隔离，保持关闭。
+- 自行构建时，在 Windows x64 MSVC 开发者终端运行以下命令，再将产物复制到 Linux。文件不含豆包代码。使用已有的 Linux 开发包可跳过该步。
+
+```powershell
+cl.exe /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /MT /O2 /Fe:wine_host.exe scripts/voice/wine_host.cpp
+```
+
+- 按仓库 Linux 构建流程编译包含听写支持的 Fcitx5 插件，给 CMake 增加 `-DWIND_VOICE_HOST=/绝对路径/wine_host.exe`。安装到暂存目录的例子如下。普通构建不指定此项就不会安装听写脚本，插件自身不链接 Wine。
+
+```sh
+cmake -S wind_linux -B build/voice -DCMAKE_BUILD_TYPE=Release \
+  -DWIND_VOICE_HOST="$PWD/wine_host.exe"
+cmake --build build/voice -j4
+ctest --test-dir build/voice --output-on-failure
+cmake --install build/voice --prefix "$HOME/.local/opt/windinput-voice"
+```
+
+## 仅对当前会话试用
+
+保留系统已安装的同版 WindInput 服务、词库和 Fcitx5。开发包使用上面的暂存目录布局。不要复制带个人账号、配置、录音或词库的前缀。准备用户自有豆包安装中的完整 x64 版本目录，需包含 `ImeService.exe`、`tsf-oime-core.dll`、`doubaoime-rpc-new.dll`、其余依赖、`files` 和 `Assets`。前三个文件按版本做 SHA-256 检查。
+
+先检查隔离与音频。下面的命令仅在指定前缀不存在时初始化它，不触发听写。请提前把 `DOUBAO_DIR` 设为自己的版本目录。首次初始化需要约 1.5 GB 空间。若失败请先定位缺少的依赖，重新准备时换一个空位置。不要把已有的 Wine 前缀用作目标。
+
+```sh
+root="$HOME/.local/opt/windinput-voice"
+voice="$root/libexec/windinput/voice"
+export WIND_VOICE_PREFIX="$HOME/.local/share/windinput/voice-wine"
+unshare --user --map-root-user --mount --pid --mount-proc --fork --kill-child true
+pactl get-default-source
+python3 "$voice/linux_voice.py" --prepare "${DOUBAO_DIR:?Set DOUBAO_DIR}" "$voice/wine_host.exe"
+```
+
+让 Fcitx5 在启动时继承以下变量。若通过软件包已安装同一版本的插件，跳过两条 `FCITX_*` 路径设置。临时测试使用同一终端运行命令，保存编辑中的内容后再重启 Fcitx5。请按本机布局调整原有模块目录，确保同时能加载键盘和 DBus 模块。
+
+```sh
+export WIND_INPUT_VOICE="$voice/linux_voice.py"
+export WIND_INPUT_VOICE_KEY="Control+Shift+F8"
+export FCITX_ADDON_DIRS="$root/lib/fcitx5:${FCITX_ADDON_DIRS:-/usr/lib/x86_64-linux-gnu/fcitx5}"
+export FCITX_DATA_DIRS="$root/share/fcitx5:${FCITX_DATA_DIRS:-/usr/share/fcitx5}"
+fcitx5 -rd
+```
+
+选择清风，点入没有选区的普通输入框。在没有组字或候选时按一次 **Ctrl+Shift+F8**。看到“正在听写”再说话，第二次按同一快捷键结束。按 **Esc** 放弃。启动期间再按快捷键也会放弃。首次启动有等待时间，输入框若不显示辅助面板，请通过系统录音指示确认采音是否开始。录音上限为 60 秒。单行结果通过 Fcitx5 原输入上下文提交一次。收不到最终文字时不会重试写入。
+
+关闭时清除 `WIND_INPUT_VOICE` 或将 `WIND_INPUT_VOICE_KEY` 设为空字符串，恢复原有 Fcitx5 模块路径后重启 Fcitx5。辅助程序按次运行，无需常驻进程。
+
+## 隔离、协议与限制
+
+- 工作线程只执行配置的绝对路径，不解析 shell 参数。只配置自己信任的程序。通过私有 socket 传输标准输入输出。宿主报告 `ready\n` 后接收 `stop\n` 或 `cancel\n`。只有停止后的 `final ` 加一条非空 UTF-8 正文、EOF 和成功退出共同有效。最大 65536 字节，拒绝 NUL 和换行。启动、录音、收尾的超时分别为 45、60、20 秒。
+- 每次启动新的 Xvfb 和 PID 命名空间。仅私有显示器上合成右 Alt，只有观察到豆包的 PulseAudio 采音流才报告就绪。松键后从独立 Wine 剪贴板读取本轮新增文本，确认采音流消失后交给 Fcitx5。正常桌面剪贴板不参与。没有修改或绕过豆包的授权和联网检查。该隔离用于避免与桌面串扰，Wine 仍能访问用户权限内的文件。
+- 失焦、切换输入法、reset、输入其它普通按键、进入敏感输入框或可见选区变化均取消。能提供 surrounding text 的宿主还校验光标与本地文本摘要，不向听写进程传送上下文。未报告敏感状态、选区或光标变化的宿主存在识别盲区。不要在敏感位置或共享账号中使用。
+- 只验证这一版豆包，依赖默认右 Alt 长按、Wine 的剪贴板回退和可识别的 PulseAudio 应用名。语音不参与清风词频、联想、上屏统计或扩展文本事件。实际应用兼容情况见[开发记录](../../docs/design/voice-integration-log.md)。
+
+## 复测
+
+离线用例需要 Python 的 dbus-next、Fcitx5、pkg-config、DBus 和 gdbus。它在独立总线上加载构建目录的插件，宿主返回固定文本。
+
+```sh
+sh scripts/linux/voice-e2e.sh build/voice
+python3 -B scripts/voice/linux_voice_tests.py
+```
+
+联网用例仅适用于[专用合成音频环境](README.md)。确保空输出设备与 synthetic 是隔离服务的唯一音源，已导出 `PULSE_SERVER`、`PULSE_SOURCE=synthetic` 和专用 `WIND_VOICE_PREFIX`，不能接入真实麦克风。使用包含“你好”“星期”“语音”的合成中文 WAV。测试先取消一次，再听写一次，仅断言结果，不打印正文。
+
+```sh
+unshare --user --map-root-user --mount --pid --mount-proc --fork --kill-child \
+  sh scripts/linux/voice-e2e.sh build/voice --allow-online-synthetic synthetic.wav
+```
