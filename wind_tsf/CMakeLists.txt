@@ -84,6 +84,7 @@ set(SOURCES
     src/ClassFactory.cpp
     src/Register.cpp
     src/TextService.cpp
+    src/VoiceSession.cpp
     src/KeyEventSink.cpp
     src/IPCClient.cpp
     src/LangBarItemButton.cpp
@@ -104,6 +105,14 @@ set(RESOURCE_FILES
 
 # 创建 DLL
 add_library(${TSF_TARGET_NAME} SHARED ${SOURCES} ${RESOURCE_FILES})
+
+# 实验宿主需要已安装的豆包输入法，仅在显式构建时生成。
+option(WIND_TSF_VOICE "Build the experimental Windows dictation host" OFF)
+if(WIND_TSF_VOICE)
+    add_executable(wind_voice WIN32 ../scripts/voice/windows_capture.cpp)
+    target_compile_options(wind_voice PRIVATE /utf-8 /W4)
+    target_link_options(wind_voice PRIVATE /ENTRY:wmainCRTStartup)
+endif()
 
 # 注意：库通过源文件中的 #pragma comment 链接
 

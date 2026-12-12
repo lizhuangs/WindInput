@@ -16,6 +16,7 @@
 
 #include "windows_session.h"
 #include "windows_target.h"
+#include "../../wind_tsf/include/VoiceChannel.h"
 
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "comctl32.lib")
@@ -26,7 +27,23 @@
 namespace {
 using Microsoft::WRL::ComPtr;
 using voice::Phase;
+using wind::voice::Packet;
 constexpr int max_chars = 65536;
+
+// 每个进程只运行一次听写。TSF 目标由原应用持有，宿主只归还前台和确认文字。
+struct Destination {
+    voice::EditTarget* edit = nullptr;
+    Packet* packet = nullptr;
+
+    bool ready() const {
+        return edit ? edit->ready() : packet && packet->state == Packet::Bound && packet->matches();
+    }
+
+    bool insert(HWND host, const std::wstring& text) const {
+        return edit ? edit->insert(host, text)
+                    : GetForegroundWindow() == host && packet && packet->confirm(text);
+    }
+};
 
 DWORD find_service() {
     DWORD session = 0, pid = 0;
@@ -120,7 +137,7 @@ bool activate_doubao() {
         && current.clsid == service && current.guidProfile == profile;
 }
 
-bool write_text(HWND edit, voice::EditTarget* target) {
+bool write_text(HWND edit, Destination* target) {
     const int length = GetWindowTextLengthW(edit);
     if (length <= 0 || length >= max_chars) {
         return false;
@@ -176,7 +193,7 @@ LRESULT CALLBACK on_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 int listen(HWND hwnd, Window& window, IMMDeviceEnumerator* devices, DWORD pid, bool automatic,
-           voice::EditTarget* target) {
+           Destination* target) {
     SetForegroundWindow(hwnd);
     SetFocus(window.edit);
     if (!activate_doubao()) {
@@ -197,6 +214,7 @@ int listen(HWND hwnd, Window& window, IMMDeviceEnumerator* devices, DWORD pid, b
             break;
         }
         if (enter || (msg.hwnd == hwnd && msg.message == WM_TIMER)) {
+            if (target && target->packet && target->packet->state != Packet::Bound) return 5;
             if (!target && session.phase == Phase::Ready && GetTickCount64() < deadline
                 && GetForegroundWindow() != hwnd) {
                 continue;
@@ -255,7 +273,7 @@ int listen(HWND hwnd, Window& window, IMMDeviceEnumerator* devices, DWORD pid, b
     return 1;
 }
 
-int run(bool capture, bool automatic, voice::EditTarget* target) {
+int run(bool capture, bool automatic, Destination* target) {
     const DWORD pid = find_service();
     ComPtr<IMMDeviceEnumerator> devices;
     if (!pid || FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
@@ -311,9 +329,29 @@ int run(bool capture, bool automatic, voice::EditTarget* target) {
     DeleteObject(font);
     return result;
 }
+
+int run_child(const wchar_t* argument) {
+    wchar_t* end = nullptr;
+    const DWORD id = wcstoul(argument, &end, 10);
+    if (!id || !end || *end) return 9;
+    HANDLE map = ULongToHandle(id);
+    auto* packet = static_cast<Packet*>(MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, sizeof(Packet)));
+    if (!packet) return 9;
+    CloseHandle(map);
+    Destination target{nullptr, packet};
+    for (int i = 0; i < 500 && packet->state == Packet::Pending; ++i) Sleep(10);
+    int result = 9;
+    if (target.ready() && SUCCEEDED(OleInitialize(nullptr))) {
+        result = run(true, false, &target);
+        OleUninitialize();
+    }
+    UnmapViewOfFile(packet);
+    return result;
+}
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
+    if (argc == 3 && !wcscmp(argv[1], L"--tsf-child")) return run_child(argv[2]);
     const bool insert = argc == 2 && !wcscmp(argv[1], L"--insert");
     if (argc != 2 || (wcscmp(argv[1], L"--check") && wcscmp(argv[1], L"--capture")
                       && wcscmp(argv[1], L"--auto") && !insert)) {
@@ -329,8 +367,9 @@ int wmain(int argc, wchar_t** argv) {
     if (FAILED(OleInitialize(nullptr))) {
         return 2;
     }
+    Destination destination{&target, nullptr};
     const int result = run(wcscmp(argv[1], L"--check") != 0, !wcscmp(argv[1], L"--auto"),
-                           insert ? &target : nullptr);
+                           insert ? &destination : nullptr);
     OleUninitialize();
     if (insert && result > 1 && result != 5) {
         MessageBoxW(nullptr, result == 8 ? L"未能确认写入。请先检查原输入框，避免重复输入。"

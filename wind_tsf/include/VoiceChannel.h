@@ -1,0 +1,115 @@
+#pragma once
+
+#include <windows.h>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace wind::voice {
+// x86 宿主和 x64 辅助进程共享，布局不能含指针或随位数变化的类型。
+struct Packet {
+    enum : LONG { Pending, Bound, Confirmed, Cancelled };
+    volatile LONG state;
+    DWORD root, focus, pid, tid;
+    DWORD length;
+    wchar_t text[65536];
+
+    bool matches() const {
+        GUITHREADINFO info{};
+        info.cbSize = sizeof(info);
+        DWORD owner = 0;
+        HWND foreground = GetForegroundWindow();
+        return foreground && HandleToULong(foreground) == root
+            && GetWindowThreadProcessId(foreground, &owner) == tid && owner == pid
+            && GetGUIThreadInfo(tid, &info) && info.hwndActive == foreground
+            && info.hwndFocus && HandleToULong(info.hwndFocus) == focus;
+    }
+
+    bool confirm(const std::wstring& value) {
+        if (state != Bound || value.empty() || value.size() >= 65536
+            || value.find_first_of(L"\r\n\0", 0, 3) != std::wstring::npos) return false;
+        if (!SetForegroundWindow(reinterpret_cast<HWND>(LongToHandle(static_cast<LONG>(root))))) return false;
+        for (int i = 0; i < 25 && !matches(); ++i) Sleep(10);
+        if (!matches()) return false;
+        length = static_cast<DWORD>(value.size());
+        memcpy(text, value.data(), length * sizeof(wchar_t));
+        return InterlockedCompareExchange(&state, Confirmed, Bound) == Bound;
+    }
+};
+static_assert(sizeof(Packet) == 24 + 65536 * 2);
+
+class Channel {
+public:
+    Channel() = default;
+    Channel(const Channel&) = delete;
+    Channel& operator=(const Channel&) = delete;
+    ~Channel() {
+        if (packet) {
+            InterlockedExchange(&packet->state, Packet::Cancelled);
+            SecureZeroMemory(packet->text, sizeof(packet->text));
+            UnmapViewOfFile(packet);
+        }
+        if (process) CloseHandle(process);
+    }
+
+    // 仅在异步读线程启动。子进程只能继承本次匿名映射，须等原文档绑定后才能展示窗口。
+    bool launch(const std::wstring& exe, DWORD thread) {
+        GUITHREADINFO info{};
+        info.cbSize = sizeof(info);
+        if (packet || !GetGUIThreadInfo(thread, &info) || !info.hwndFocus) return false;
+        SECURITY_ATTRIBUTES security{sizeof(security), nullptr, TRUE};
+        HANDLE map = CreateFileMappingW(INVALID_HANDLE_VALUE, &security, PAGE_READWRITE, 0,
+                                        sizeof(Packet), nullptr);
+        if (!map) return false;
+        packet = static_cast<Packet*>(MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, sizeof(Packet)));
+        bool ok = false;
+        if (packet) {
+            packet->root = HandleToULong(info.hwndActive);
+            packet->focus = HandleToULong(info.hwndFocus);
+            packet->pid = GetCurrentProcessId();
+            packet->tid = thread;
+            ok = packet->matches() && spawn(exe, map);
+        }
+        CloseHandle(map);
+        return ok;
+    }
+
+    bool succeeded() const {
+        DWORD exit = 1;
+        return process && WaitForSingleObject(process, 0) == WAIT_OBJECT_0
+            && GetExitCodeProcess(process, &exit) && exit == 0
+            && packet->state == Packet::Confirmed && packet->length && packet->length < 65536
+            && !wmemchr(packet->text, 0, packet->length)
+            && !wmemchr(packet->text, L'\r', packet->length)
+            && !wmemchr(packet->text, L'\n', packet->length);
+    }
+
+    Packet* packet = nullptr;
+    HANDLE process = nullptr;
+    const ULONGLONG started = GetTickCount64();
+
+private:
+    bool spawn(const std::wstring& exe, HANDLE map) {
+        std::wstring args = L"\"" + exe + L"\" --tsf-child " + std::to_wstring(HandleToULong(map));
+        SIZE_T size = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+        std::vector<BYTE> storage(size);
+        STARTUPINFOEXW startup{};
+        startup.StartupInfo.cb = sizeof(startup);
+        startup.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+        if (!size || !InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &size)) return false;
+        PROCESS_INFORMATION child{};
+        const bool ok = UpdateProcThreadAttribute(startup.lpAttributeList, 0,
+            PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &map, sizeof(map), nullptr, nullptr)
+            && CreateProcessW(exe.c_str(), args.data(), nullptr, nullptr, TRUE,
+                              EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, nullptr,
+                              nullptr, &startup.StartupInfo, &child);
+        DeleteProcThreadAttributeList(startup.lpAttributeList);
+        if (ok) {
+            CloseHandle(child.hThread);
+            process = child.hProcess;
+        }
+        return ok;
+    }
+};
+} // namespace wind::voice

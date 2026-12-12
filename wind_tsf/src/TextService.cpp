@@ -1,4 +1,6 @@
 #include "TextService.h"
+#include "InstallPaths.h"
+#include "InsertAtSelection.h"
 #include "FocusInputScopePolicy.h"
 #include "EditableContextPolicy.h"
 #include "CandidateHotkeyPolicy.h"
@@ -489,34 +491,13 @@ public:
         if (text.empty())
             return S_OK;
 
-        ITfInsertAtSelection* pInsertAtSel = nullptr;
-        HRESULT hr = _pContext->QueryInterface(IID_ITfInsertAtSelection, (void**)&pInsertAtSel);
-        if (FAILED(hr) || pInsertAtSel == nullptr)
-        {
-            WIND_LOG_DEBUG(L"CCommitTextEditSession: Failed to get ITfInsertAtSelection\n");
-            return E_FAIL;
-        }
-
-        ITfRange* pRange = nullptr;
-        hr = pInsertAtSel->InsertTextAtSelection(ec, flags, text.c_str(), (LONG)text.length(), &pRange);
-        pInsertAtSel->Release();
-
+        HRESULT hr = WindInsertAtSelection(_pContext, ec, text.c_str(), (LONG)text.length(), flags);
         if (FAILED(hr))
         {
             WIND_LOG_DEBUG_FMT(L"CCommitTextEditSession: InsertTextAtSelection failed hr=0x%08X\n", hr);
             return hr;
         }
 
-        if (pRange != nullptr)
-        {
-            pRange->Collapse(ec, TF_ANCHOR_END);
-            TF_SELECTION sel = {};
-            sel.range = pRange;
-            sel.style.ase = TF_AE_NONE;
-            sel.style.fInterimChar = FALSE;
-            _pContext->SetSelection(ec, 1, &sel);
-            pRange->Release();
-        }
         return S_OK;
     }
 
@@ -1528,6 +1509,7 @@ STDAPI CTextService::ActivateEx(ITfThreadMgr* pThreadMgr, TfClientId tfClientId,
 
 STDAPI CTextService::Deactivate()
 {
+    _voice.detach();
     WIND_LOG_INFO(L"TextService::Deactivate called\n");
 
     // 最先注销 compartment sinks：系统在输入法切换过程中会写 OPENCLOSE/CONVERSION
@@ -1823,6 +1805,7 @@ STDAPI CTextService::OnSetThreadFocus()
 // ITfThreadFocusSink — 线程退出 foreground。
 STDAPI CTextService::OnKillThreadFocus()
 {
+    _voice.threadBlur();
     WIND_LOG_DEBUG_FMT(L"OnKillThreadFocus called tid=%lu inst=0x%p\n", GetCurrentThreadId(), this);
     _hasThreadFocus = FALSE;
     // Ctrl 如实上报的松开多半送不到了，丢掉记账（不丢的话下一次同侧 Ctrl 会被当成连发吞掉）。
@@ -2810,6 +2793,7 @@ STDAPI CTextService::OnUninitDocumentMgr(ITfDocumentMgr* pDocMgr)
 
 STDAPI CTextService::OnSetFocus(ITfDocumentMgr* pDocMgrFocus, ITfDocumentMgr* pDocMgrPrevFocus)
 {
+    _voice.focus(pDocMgrFocus);
     WIND_LOG_DEBUG_FMT(L"OnSetFocus called focus=0x%p prev=0x%p", pDocMgrFocus, pDocMgrPrevFocus);
 
     // 慢焦点探针：本函数在宿主 UI 线程上同步做 COM 查询外加一次阻塞 IPC 往返（SendFocusGained），
@@ -3203,11 +3187,13 @@ STDAPI CTextService::OnSetFocus(ITfDocumentMgr* pDocMgrFocus, ITfDocumentMgr* pD
 
 STDAPI CTextService::OnPushContext(ITfContext* pContext)
 {
+    _voice.cancel();
     return S_OK;
 }
 
 STDAPI CTextService::OnPopContext(ITfContext* pContext)
 {
+    _voice.cancel();
     return S_OK;
 }
 
@@ -4506,7 +4492,20 @@ BOOL CTextService::_InitIPCClient()
     // 回调在 AsyncReader 线程执行，ShellExecuteW 线程安全，无需切回 TSF 线程。
     // lpDirectory 用服务端算好的工作目录：传 nullptr 会沿用宿主的当前目录（通用文件对话框会改掉它），
     // 靠相对路径找数据文件的程序会找不到自己的数据。
-    _pIPCClient->SetShellExecCallback([](const std::wstring& target, const std::wstring& params, const std::wstring& dir, const std::wstring& verb, const std::wstring& show) {
+    _pIPCClient->SetShellExecCallback([pThis](const std::wstring& target, const std::wstring& params, const std::wstring& dir, const std::wstring& verb, const std::wstring& show) {
+        // 专用参数只接受安装根目录下的宿主，未匹配时不搜索 PATH 或降级上屏。
+        if (params == L"--wind-tsf" && target.substr(target.find_last_of(L"/\\") + 1) == L"wind_voice.exe")
+        {
+            WCHAR root[MAX_PATH]{};
+            if (verb.empty() && show.empty() && WindResolveInstallRoot(root, MAX_PATH))
+            {
+                std::wstring path = target;
+                std::replace(path.begin(), path.end(), L'/', L'\\');
+                std::wstring exe = std::wstring(root) + L"\\wind_voice.exe";
+                if (!_wcsicmp(path.c_str(), exe.c_str())) pThis->_voice.launch(exe);
+            }
+            return;
+        }
         const wchar_t* pParams = params.empty() ? nullptr : params.c_str();
         const wchar_t* pDir = dir.empty() ? nullptr : dir.c_str();
         // 空 verb 传 nullptr 而非 L"open"：nullptr 用该文件类型的默认动词（未必是 open）。
@@ -6770,6 +6769,20 @@ void CTextService::_UnadviseTextLayoutSink()
         _dwLayoutSinkCookie = TF_INVALID_COOKIE;
         WIND_LOG_DEBUG(L"TextLayoutSink unadvised\n");
     }
+}
+
+void CTextService::_StartVoice()
+{
+    // 异步编辑锁可能晚于 Deactivate 才交付，回调释放前保持 COM 服务和 DLL 存活。
+    AddRef();
+    std::shared_ptr<CTextService> owner(this, [](CTextService* service) { service->Release(); });
+    _voice.start(_pThreadMgr, _tfClientId, [this, owner](ITfContext* context, TfEditCookie cookie) {
+        return _hasThreadFocus && _hasTextInputContext && !_bKeyboardDisabled && !IsPasswordScope()
+            && !_focusIsPassword && !HasCompositionOrRecover() && _pendingCommitPrefix.empty()
+            && _pTextEditSinkContext == context && _dwTextEditSinkCookie != TF_INVALID_COOKIE
+            && !ReadContextCompartmentBool(context, kGuidCompartmentKeyboardDisabled, L"KEYBOARD_DISABLED")
+            && !(WindReadInputScopeMask(context, cookie) & kPasswordScopeBits);
+    }, CCaretEditSession::IsChromiumContext(_pTextEditSinkContext) ? TF_IAS_NO_DEFAULT_COMPOSITION : 0);
 }
 
 // ============================================================================

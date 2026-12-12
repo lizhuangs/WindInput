@@ -691,6 +691,17 @@ LRESULT CALLBACK CLangBarItemButton::_MsgWndProc(HWND hwnd, UINT msg, WPARAM wPa
         delete pResp;
         return 0;
     }
+    else if (msg == wind::voice::Session::startMessage
+             || (msg == WM_TIMER && wParam == wind::voice::Session::timer))
+    {
+        auto* button = reinterpret_cast<CLangBarItemButton*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (button && button->_pTextService)
+        {
+            if (msg == WM_TIMER) button->_pTextService->_voice.poll();
+            else button->_pTextService->_StartVoice();
+        }
+        return 0;
+    }
     else if (msg == WM_TITLE_MATCH_RESYNC)
     {
         // 标题采集开关 0→1（core 握手 / compat 重载推来）：首个 focus_gained 可能早于开关到达、
@@ -862,12 +873,14 @@ BOOL CLangBarItemButton::Initialize()
         return FALSE;
     }
 
+    _pTextService->_voice.attach(_hMsgWnd);
     WIND_LOG_INFO(L"LangBarItemButton initialized successfully\n");
     return TRUE;
 }
 
 void CLangBarItemButton::Uninitialize()
 {
+    if (_pTextService) _pTextService->_voice.detach();
     WIND_LOG_INFO(L"LangBarItemButton::Uninitialize\n");
 
     // Destroy message window

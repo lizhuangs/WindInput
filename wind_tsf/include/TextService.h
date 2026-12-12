@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Globals.h"
+#include "VoiceSession.h"
 #include <ctffunc.h> // ITfIntegratableCandidateListUIElement（Dota 2 等自绘候选宿主的必需接口）
 #include "BinaryProtocol.h" // HostWindowKind / HOST_WINDOW_KIND_COUNT for the host window array
 #include "UiElementPolicy.h" // 候选 UI 元素的纯判据（可单测，见 tests/uielement_policy_test.cpp）
@@ -46,6 +47,7 @@ class CTextService : public ITfTextInputProcessorEx,
     friend class CUpdateCompositionEditSession;
     friend class CEndCompositionEditSession;
     friend class CCommitTextEditSession;
+    friend class CLangBarItemButton;
     friend class CReplaceBackwardEditSession;
     friend class CInsertTextEditSession;
     friend class CDropLeftoverEditSession;
@@ -436,6 +438,8 @@ public:
     BOOL HasDeferredComposition() const { return !_deferredCompText.empty(); }
 
 private:
+    wind::voice::Session _voice;
+    void _StartVoice();
     // 多行文本的粘贴上屏：写剪贴板（CRLF）+ 注入 Ctrl+V。只由 CCommitTextEditSession 在组合结束后调用。
     // 返回 FALSE = 没能注入（剪贴板写不进 / SendInput 一个都没发出），调用方须自己插入原文兜底。
     BOOL _PasteTextViaClipboard(const std::wstring& text);

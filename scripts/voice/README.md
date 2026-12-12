@@ -18,7 +18,31 @@ cl.exe /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /MT /O2 "/Fo$out/windows_target_t
 & "$out/windows_target_tests.exe"
 ```
 
-### 从 WindInput 快捷键回填（实验）
+### 通过 WindInput TSF 写入原文档（实验）
+
+此路径需要同时更新 TSF DLL 和 `wind_voice.exe`，默认不打包。下列命令在 x64 MSVC 开发者 PowerShell 中构建到独立目录，不注册 DLL，也不修改当前输入法。已有的 `windows_insert.exe --insert` 可以继续独立试用。
+
+```powershell
+$out = Join-Path $HOME 'build-cache/wi-native-voice'
+cmake -S wind_tsf -B "$out/tsf-build" -A x64 "-DWIND_TSF_OUTPUT_DIR=$out/tsf-out" -DWIND_TSF_VOICE=ON -DWIND_TSF_TESTS=ON
+cmake --build "$out/tsf-build" --config Release
+ctest --test-dir "$out/tsf-build" -C Release --output-on-failure
+cl.exe /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /MT /O2 /DUNICODE /D_UNICODE /Iwind_tsf/include "/Fo$out/" "/Fe$out/tsf-out/windows_tsf_tests.exe" scripts/voice/windows_tsf_tests.cpp wind_tsf/src/VoiceSession.cpp
+& "$out/tsf-out/windows_tsf_tests.exe"
+```
+
+最后一条命令会打开短暂的 RichEdit 测试窗口，使用真实的 TSF 上下文和编辑锁，子进程只返回固定文字。请在空闲的交互桌面运行。若要测试真实录音，可运行 `& "$out/tsf-out/windows_tsf_tests.exe" --demo`。它会打开同目录的 `wind_voice.exe`，按住右 Alt 说一句短句，松开并等待核对提示，再按 Enter。测试检查文字插入 A 和 B 之间，成功时输出 `passed=1`。测试驱动直接调用会话代码，未覆盖已注册输入法的命令路由和密码识别。
+
+实际试用时，使用包含新 DLL 的 WindInput，给安装根目录放入配套的 `wind_voice.exe`。以下全局绑定示例需改成该程序的真实绝对路径，保留已有绑定。旧 DLL 无法识别专用参数。不要直接运行 `--tsf-child`，它只供进程间通信。
+
+```toml
+[keys.key_actions]
+"ctrl+shift+f8" = 'command:proc.run("D:/Tools/WindInput/wind_voice.exe", "--wind-tsf")'
+```
+
+请在空选区、无组字的可写文档中启动听写。按住右 Alt 说话，松开后按 Enter 确认。切换文档、光标变化、密码状态、上下文失效或无法获取编辑锁都会放弃写入。仍需前台听写窗口和物理按键。仅限当前 TSF 线程持有前台窗口及编辑上下文的宿主，跨进程嵌入、浏览器和 Office 的支持情况需逐一实测。此模式不会自动回退到编辑框消息、剪贴板或模拟按键。
+
+### 独立原生编辑框回填（实验）
 
 `windows_insert.exe` 与命令行宿主共用源码。GUI 构建避免弹出控制台抢走目标焦点。先把程序放在固定目录。在 WindInput 的全局自定义按键中加入以下绑定，路径改成实际位置。保留原有绑定，选择未占用的组合键，删除这条绑定即可停用。
 
