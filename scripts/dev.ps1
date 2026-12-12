@@ -353,8 +353,11 @@ function Build-TsfAll ([string]$profile = "release", [string]$outdir = $null) {
         New-Item -ItemType Directory -Path $bin -Force | Out-Null
         $outArgs = @(if ($arm) { "-DWIND_TSF_OUTPUT_DIR=$outdir" })   # @() 防单元素被展开成字符串
         $extraArgs = @($a.Extra)
+        # 两个架构的 TSF 共用一个 x64 听写宿主，只随 x64 开发版构建。
+        $voice = if ($profile -eq "dev" -and !$arm -and $a.A -eq "x64") { "ON" } else { "OFF" }
         cmake -S $TsfDir -B $bin -G "Visual Studio 17 2022" -A $a.A `
             "-DWIND_DEV_VARIANT=$dvFlag" `
+            "-DWIND_TSF_VOICE=$voice" `
             "-DAPP_VERSION_STR=$Version" `
             "-DAPP_VERSION_MAJOR=$vMaj" "-DAPP_VERSION_MINOR=$vMin" "-DAPP_VERSION_PATCH=$vPat" `
             @outArgs @extraArgs `
@@ -1529,6 +1532,7 @@ function Deploy-Full ([string]$profile = "release") {
         if (Test-Path "$outdir\wind_cli.bat")      { Copy-Replace $targetDir "wind_cli.bat"      "$outdir\wind_cli.bat" }
         if (Test-Path "$outdir\wind_input_ext$suffix.exe") { Copy-Replace $targetDir "wind_input_ext$suffix.exe" "$outdir\wind_input_ext$suffix.exe" }
         if (Test-Path "$outdir\wind_input_sync$suffix.exe") { Copy-Replace $targetDir "wind_input_sync$suffix.exe" "$outdir\wind_input_sync$suffix.exe" }
+        if ($suffix -eq "_dev" -and (Test-Path "$outdir\wind_voice.exe")) { Copy-Replace $targetDir "wind_voice.exe" "$outdir\wind_voice.exe" }
         foreach ($dll in (Get-ChildItem "$outdir\wind_tsf*.dll" -ErrorAction SilentlyContinue)) {
             Copy-Replace $targetDir $dll.Name $dll.FullName
         }
@@ -1563,7 +1567,7 @@ function Deploy-Full ([string]$profile = "release") {
 # Optional 有则一并带上。系统安装与便携部署共用同一份映射, 免得两处各写一遍而漂移。
 function Get-ModuleFiles ([string]$mod, [string]$suffix) {
     switch ($mod) {
-        "tsf"     { @{ Required = @("wind_tsf$suffix.dll", "wind_tsf_x86${suffix}.dll"); Optional = @() } }
+        "tsf"     { @{ Required = @("wind_tsf$suffix.dll", "wind_tsf_x86${suffix}.dll"); Optional = @(if ($suffix -eq "_dev") { "wind_voice.exe" }) } }
         # wind_cli.bat 两变体共用一份、且 Build-Core 里是"存在才复制", 故列为可选
         "core"    { @{ Required = @("wind_input$suffix.exe"); Optional = @("wind_cli.bat", "wind_input_ext$suffix.exe", "wind_input_sync$suffix.exe") } }
         "setting" { @{ Required = @("wind_setting$suffix.exe"); Optional = @() } }
@@ -1719,6 +1723,7 @@ function Deploy-Portable ([string]$profile = "release") {
     if (Test-Path "$outdir\wind_cli.bat") { Copy-Replace $root "wind_cli.bat" "$outdir\wind_cli.bat" }
     if (Test-Path "$outdir\wind_input_ext$suffix.exe") { Copy-Replace $root "wind_input_ext$suffix.exe" "$outdir\wind_input_ext$suffix.exe" }
     if (Test-Path "$outdir\wind_input_sync$suffix.exe") { Copy-Replace $root "wind_input_sync$suffix.exe" "$outdir\wind_input_sync$suffix.exe" }
+    if ($suffix -eq "_dev" -and (Test-Path "$outdir\wind_voice.exe")) { Copy-Replace $root "wind_voice.exe" "$outdir\wind_voice.exe" }
     foreach ($dll in (Get-ChildItem "$outdir\wind_tsf*.dll" -ErrorAction SilentlyContinue)) {
         Copy-Replace $root $dll.Name $dll.FullName
     }

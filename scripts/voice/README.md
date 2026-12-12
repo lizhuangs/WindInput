@@ -20,7 +20,7 @@ cl.exe /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /MT /O2 "/Fo$out/windows_target_t
 
 ### 通过 WindInput TSF 写入原文档（实验）
 
-此路径需要同时更新 TSF DLL 和 `wind_voice.exe`，默认不打包。下列命令在 x64 MSVC 开发者 PowerShell 中构建到独立目录，不注册 DLL，也不修改当前输入法。已有的 `windows_insert.exe --insert` 可以继续独立试用。
+此路径需要同时更新 TSF DLL 和 `wind_voice.exe`。Windows x64 开发版 `scripts/dev.ps1 dm1` 同时构建两个架构的 DLL 和一个 x64 宿主，`pdm1` 随 TSF 部署。正式版和 ARM64 不启用。下列命令在 x64 MSVC 开发者 PowerShell 中构建到独立目录，不注册 DLL，也不修改当前输入法。已有的 `windows_insert.exe --insert` 可以继续独立试用。见[开发与验证记录](../../docs/design/voice-integration-log.md)。
 
 ```powershell
 $out = Join-Path $HOME 'build-cache/wi-native-voice'
