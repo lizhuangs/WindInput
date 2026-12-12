@@ -9,6 +9,16 @@ import sys
 import time
 
 
+def check_build(app):
+    for name, expected in (
+        ("ImeService.exe", "d47bde1bf082d8a67d3a34673bfeeb7f46f8ce25283cc314352d94e9eb8d2813"),
+        ("tsf-oime-core.dll", "9bf6cfa08468d9149cb39ee4bd499e50c3b6b1507ad1054f8bf50b190a8dd543"),
+        ("doubaoime-rpc-new.dll", "97b233b8cf15617b954d6820acb3594cbde9963d8fb4be1be674b4f26093ba95"),
+    ):
+        if hashlib.sha256((app / name).read_bytes()).hexdigest() != expected:
+            raise ValueError(f"Wrong build of {name}")
+
+
 def check_environment(env, pid, sources):
     if pid != 1 or not env.get("WINEPREFIX") or not env.get("DISPLAY"):
         raise ValueError("Isolated PID namespace, Wine prefix and X display required")
@@ -53,13 +63,7 @@ def main():
     check_environment(os.environ, os.getpid(), names)
     drive = Path(os.environ["WINEPREFIX"]).resolve(strict=True) / "drive_c"
     app = drive / "DoubaoIME/versions/v1.1.3.7"
-    for name, expected in (
-        ("ImeService.exe", "d47bde1bf082d8a67d3a34673bfeeb7f46f8ce25283cc314352d94e9eb8d2813"),
-        ("tsf-oime-core.dll", "9bf6cfa08468d9149cb39ee4bd499e50c3b6b1507ad1054f8bf50b190a8dd543"),
-        ("doubaoime-rpc-new.dll", "97b233b8cf15617b954d6820acb3594cbde9963d8fb4be1be674b4f26093ba95"),
-    ):
-        if hashlib.sha256((app / name).read_bytes()).hexdigest() != expected:
-            raise ValueError(f"Wrong build of {name}")
+    check_build(app)
 
     # 服务端可能静默忽略停止请求。每轮必须从空闲的独立前缀启动。
     wine = args.wine

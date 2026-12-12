@@ -1,7 +1,47 @@
-"""私有 Fcitx5 总线上的语音按键与上屏测试。宿主只返回固定文字。"""
+"""在私有总线上验证 Fcitx5 听写。默认宿主只返回固定文字。"""
 
 import asyncio
+import os
+from pathlib import Path
+import subprocess
 import sys
+
+
+async def synthetic(context, shortcut, wav):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "voice"))
+    from linux_voice import recording
+
+    sources = subprocess.check_output(["pactl", "list", "short", "sources"], timeout=5)
+    names = sorted(line.split()[1] for line in sources.splitlines() if line.strip())
+    if (names != [b"synthetic", b"test_out.monitor"] or os.environ.get("PULSE_SOURCE") != "synthetic"
+            or not os.environ.get("PULSE_SERVER", "").startswith("unix:") or recording()):
+        raise RuntimeError("Private synthetic audio required")
+
+    async def wait_mic(active, seconds):
+        async with asyncio.timeout(seconds):
+            while recording() != active:
+                await asyncio.sleep(0.1)
+
+    await shortcut(True)
+    await wait_mic(True, 40)
+    assert await context.key("Escape")
+    await wait_mic(False, 3)
+    await asyncio.sleep(0.6)
+    assert not context.commits
+    await shortcut()
+    await wait_mic(True, 40)
+    await asyncio.sleep(1)
+    subprocess.run(["paplay", "--device=test_out", wav], check=True, timeout=12)
+    assert not context.commits
+    await shortcut()
+    await wait_mic(False, 3)
+    async with asyncio.timeout(17):
+        while not context.commits:
+            await asyncio.sleep(0.1)
+    await asyncio.sleep(0.5)
+    assert len(context.commits) == 1
+    assert all(part in context.commits[0] for part in ("你好", "星期", "语音"))
+    print("voice_synthetic_e2e=passed")
 
 
 async def run():
@@ -23,6 +63,9 @@ async def run():
         assert await key(*args, True, 0)
         await asyncio.sleep(0.45)
 
+    if wav := os.environ.get("WIND_SYNTHETIC_WAV"):
+        await synthetic(context, shortcut, wav)
+        return
     await shortcut(True)
     assert not context.commits
     await shortcut()

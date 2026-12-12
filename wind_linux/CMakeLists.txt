@@ -24,6 +24,8 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 option(WIND_BUILD_ADDON "Build the Fcitx5 addon" ON)
 option(WIND_VARIANT_DEV "Build the dev variant" OFF)
+# 仅接收本仓用 x64 MSVC 构建的辅助程序，不打包第三方输入法。
+set(WIND_VOICE_HOST "" CACHE FILEPATH "Path to the optional x64 wine_host.exe")
 
 # 发行打包可覆盖的运行时默认路径（空 = 用源码里的 #ifndef 默认值）。
 # 打非 /usr 前缀的包（Nix、/opt 等）时由构建系统注入；PUBLIC 让单测读同一个值。
@@ -183,6 +185,12 @@ if(WIND_BUILD_ADDON)
 
     include(GNUInstallDirs)
     install(TARGETS windinput DESTINATION ${CMAKE_INSTALL_LIBDIR}/fcitx5)
+    if(WIND_VOICE_HOST)
+        set(voice_dir "${CMAKE_INSTALL_LIBEXECDIR}/windinput/voice")
+        install(PROGRAMS ../scripts/voice/linux_voice.py DESTINATION "${voice_dir}")
+        install(FILES ../scripts/voice/run_trial.py DESTINATION "${voice_dir}")
+        install(FILES "${WIND_VOICE_HOST}" DESTINATION "${voice_dir}" RENAME wine_host.exe)
+    endif()
     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/share/fcitx5/addon/windinput.conf
         DESTINATION ${CMAKE_INSTALL_DATADIR}/fcitx5/addon)
     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/share/fcitx5/inputmethod/windinput.conf

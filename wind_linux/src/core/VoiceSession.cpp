@@ -45,10 +45,29 @@ public:
         }
         char* args[] = {const_cast<char*>(path.c_str()), nullptr};
         pid_t id = -1;
-        bool ok = posix_spawn_file_actions_adddup2(&actions, child, STDIN_FILENO) == 0
+        posix_spawnattr_t attr;
+        if (posix_spawnattr_init(&attr) != 0) {
+            posix_spawn_file_actions_destroy(&actions);
+            close(child);
+            return false;
+        }
+        // Fcitx5 会屏蔽部分信号，听写进程必须能独立终止和回收自己的子进程。
+        sigset_t none, defaults;
+        sigemptyset(&none);
+        sigfillset(&defaults);
+        bool ok = posix_spawnattr_setsigmask(&attr, &none) == 0
+            && posix_spawnattr_setsigdefault(&attr, &defaults) == 0
+            && posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF) == 0
+            && posix_spawn_file_actions_adddup2(&actions, child, STDIN_FILENO) == 0
             && posix_spawn_file_actions_adddup2(&actions, child, STDOUT_FILENO) == 0
             && posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) == 0
-            && posix_spawn(&id, path.c_str(), &actions, nullptr, args, environ) == 0;
+#ifdef __GLIBC__
+#if __GLIBC_PREREQ(2, 34)
+            && posix_spawn_file_actions_addclosefrom_np(&actions, STDERR_FILENO + 1) == 0
+#endif
+#endif
+            && posix_spawn(&id, path.c_str(), &actions, &attr, args, environ) == 0;
+        posix_spawnattr_destroy(&attr);
         posix_spawn_file_actions_destroy(&actions);
         close(child);
         if (ok) {

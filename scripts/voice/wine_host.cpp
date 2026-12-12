@@ -5,6 +5,8 @@
 #include <wrl/client.h>
 
 #include <cstdio>
+#include <cstring>
+#include "wine_result.h"
 
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "user32.lib")
@@ -44,7 +46,7 @@ bool activate_profile() {
         && GetModuleHandleW(L"tsf-oime-core.dll") != nullptr;
 }
 
-int run_document(ITfThreadMgr* manager, TfClientId client, HWND window) {
+int run_document(ITfThreadMgr* manager, TfClientId client, HWND window, bool capture) {
     ComPtr<ITfDocumentMgr> doc, previous;
     ComPtr<ITfContext> context;
     TfEditCookie cookie{};
@@ -61,8 +63,9 @@ int run_document(ITfThreadMgr* manager, TfClientId client, HWND window) {
     int result = 5;
     bool ready = false;
     constexpr UINT_PTR timer = 1;
-    const auto deadline = GetTickCount64() + 30000;
-    if (SetTimer(window, timer, 250, nullptr)) {
+    WineResult output;
+    const auto deadline = GetTickCount64() + (capture ? 100000 : 30000);
+    if (SetTimer(window, timer, capture ? 30 : 250, nullptr)) {
         MSG msg{};
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
             if (msg.hwnd == window && msg.message == WM_CLOSE) {
@@ -72,7 +75,11 @@ int run_document(ITfThreadMgr* manager, TfClientId client, HWND window) {
                 if (GetTickCount64() >= deadline) {
                     break;
                 }
-                if (!ready) {
+                if (capture && ready && output.poll(window)) {
+                    result = 0;
+                    break;
+                }
+                if (!ready || (capture && WineResult::isVoicePopup())) {
                     SetForegroundWindow(window);
                     SetFocus(window);
                     if (!check("set_focus", manager->SetFocus(doc.Get()))) {
@@ -90,8 +97,9 @@ int run_document(ITfThreadMgr* manager, TfClientId client, HWND window) {
                     continue;
                 }
                 if (!ready) {
+                    if (capture && !output.begin()) break;
                     ready = true;
-                    result = 0;
+                    result = capture ? 7 : 0;
                     std::puts("host_focus=ready");
                     std::fflush(stdout);
                 }
@@ -109,7 +117,14 @@ int run_document(ITfThreadMgr* manager, TfClientId client, HWND window) {
     return result;
 }
 
-int run() {
+int run(bool capture) {
+    if (capture) {
+        const auto until = GetTickCount64() + 15000;
+        while (!WaitNamedPipeW(LR"(\\.\pipe\ObricIme\oime-server)", 200)) {
+            if (GetTickCount64() >= until) return 8;
+            Sleep(100);
+        }
+    }
     ComPtr<ITfThreadMgr> manager;
     TfClientId client{};
     if (!check("manager", CoCreateInstance(CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
@@ -122,7 +137,7 @@ int run() {
         HWND window = CreateWindowExW(0, L"EDIT", L"", WS_VISIBLE | WS_OVERLAPPEDWINDOW | ES_MULTILINE,
                                       10, 10, 500, 300, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
         if (window) {
-            result = run_document(manager.Get(), client, window);
+            result = run_document(manager.Get(), client, window, capture);
             DestroyWindow(window);
         }
     }
@@ -131,7 +146,15 @@ int run() {
 }
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    const bool capture = argc == 2 && std::strcmp(argv[1], "--private-capture") == 0;
+    wchar_t display[32]{}, expected[32]{};
+    if ((argc != 1 && !capture) || (capture &&
+        (!GetEnvironmentVariableW(L"WIND_VOICE_XVFB", expected, 32)
+         || !GetEnvironmentVariableW(L"DISPLAY", display, 32)
+         || display[0] != L':' || std::wcscmp(display, expected) != 0))) {
+        return 1;
+    }
     if (!GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version")) {
         std::fputs("wine_required\n", stderr);
         return 1;
@@ -139,7 +162,7 @@ int main() {
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) {
         return 2;
     }
-    const int result = run();
+    const int result = run(capture);
     CoUninitialize();
     return result;
 }
