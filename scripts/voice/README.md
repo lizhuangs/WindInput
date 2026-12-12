@@ -63,6 +63,8 @@ cl.exe /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /MT /O2 /DUNICODE /D_UNICODE /Iwi
 
 ### 单次听写
 
+Windows 的首次识别结果需在停录后 15 秒内稳定。出现核对提示后可以继续修改，整个窗口最多保留 5 分钟。核对时重新按一次 Enter 确认，长按产生的重复按键不会触发确认。写回原应用仅接受单行，拒绝 ASCII 控制字符。独立命令行模式保留多行输出。
+
 ```powershell
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $text = & "$out/windows_capture.exe" --auto

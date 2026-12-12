@@ -146,9 +146,9 @@ bool write_text(HWND edit, Destination* target) {
     if (GetWindowTextW(edit, text.data(), length + 1) != length) {
         return false;
     }
-    text.resize(length);
-    if (!voice::valid_text(text)) return false;
     if (target) {
+        text.resize(length);
+        if (!voice::valid_text(text)) return false;
         return target->insert(GetParent(edit), text);
     }
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
