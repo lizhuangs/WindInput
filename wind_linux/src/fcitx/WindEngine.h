@@ -20,6 +20,7 @@
 #include "HostUi.h"
 #include "OverlayInput.h"
 #include "ShmFrame.h"
+#include "VoiceSession.h"
 
 #include <fcitx-utils/event.h>
 #include <fcitx-utils/eventdispatcher.h>
@@ -35,6 +36,8 @@
 #include <fcitx/instance.h>
 
 #include <memory>
+#include <optional>
+#include <thread>
 #include <unordered_set>
 
 namespace windlinux {
@@ -157,6 +160,12 @@ private:
     /// 按最早的到期时刻（重）设最长保持时间的计时器；没有按住的就不动它（一次性，自然停）。
     void armKeyHoldExpiry();
 
+    bool voiceKey(fcitx::KeyEvent& event, int code);
+    void cancelVoice();
+    void voiceStatus(const char* message);
+    bool voiceTargetValid();
+    void finishVoice(std::string text);
+
     fcitx::Instance* instance_;
     BridgeClient bridge_;
     ResponseRouter router_;
@@ -181,6 +190,14 @@ private:
 
     fcitx::TrackableObjectReference<fcitx::InputContext> currentIC_;
     fcitx::EventDispatcher dispatcher_;
+    std::string voiceHelper_;
+    fcitx::Key voiceShortcut_;
+    int voiceHeld_ = 0;
+    std::thread voiceWorker_;
+    std::atomic<VoiceRequest> voiceRequest_{VoiceRequest::Cancel};
+    fcitx::TrackableObjectReference<fcitx::InputContext> voiceIC_;
+    std::optional<std::pair<unsigned, size_t>> voicePosition_;
+    std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> voiceWatch_;
     std::unique_ptr<fcitx::EventSourceTime> holdTimer_;
     std::unique_ptr<PushClient> push_;
     ShmFrameReader shm_;

@@ -1,0 +1,147 @@
+#include "VoiceSession.h"
+
+#include <cerrno>
+#include <csignal>
+#include <fcntl.h>
+#include <poll.h>
+#include <spawn.h>
+#include <string_view>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace windlinux {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+constexpr size_t maxBytes = 65536;
+
+class Helper {
+public:
+    ~Helper()
+    {
+        if (fd >= 0) {
+            close(fd);
+        }
+        if (pid > 0) {
+            kill(pid, SIGKILL);
+            while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {
+            }
+        }
+    }
+
+    bool launch(const std::string& path)
+    {
+        int pair[2];
+        if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) < 0) {
+            return false;
+        }
+        fd = pair[0];
+        int child = pair[1];
+        posix_spawn_file_actions_t actions;
+        if (child <= STDERR_FILENO || posix_spawn_file_actions_init(&actions) != 0) {
+            close(child);
+            return false;
+        }
+        char* args[] = {const_cast<char*>(path.c_str()), nullptr};
+        pid_t id = -1;
+        bool ok = posix_spawn_file_actions_adddup2(&actions, child, STDIN_FILENO) == 0
+            && posix_spawn_file_actions_adddup2(&actions, child, STDOUT_FILENO) == 0
+            && posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) == 0
+            && posix_spawn(&id, path.c_str(), &actions, nullptr, args, environ) == 0;
+        posix_spawn_file_actions_destroy(&actions);
+        close(child);
+        if (ok) {
+            pid = id;
+        }
+        return ok;
+    }
+
+    bool successful(Clock::time_point deadline, const std::atomic<VoiceRequest>* request = nullptr)
+    {
+        do {
+            int status = 0;
+            auto ret = waitpid(pid, &status, WNOHANG);
+            if (ret > 0 || (ret < 0 && errno == ECHILD)) {
+                pid = -1;
+                return ret > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+            }
+            usleep(10000);
+        } while (Clock::now() < deadline && (!request || request->load() != VoiceRequest::Cancel));
+        return false;
+    }
+
+    int fd = -1;
+
+private:
+    pid_t pid = -1;
+};
+
+} // namespace
+
+std::string runVoice(const std::string& helper, const std::atomic<VoiceRequest>& request,
+                     const std::function<void()>& ready, VoiceTimeouts timeouts)
+{
+    Helper child;
+    if (helper.empty() || helper.front() != '/' || helper.find('\0') != std::string::npos
+        || request.load() != VoiceRequest::Listen || !child.launch(helper)) {
+        return {};
+    }
+    enum class State { Starting, Listening, Finishing };
+    State state = State::Starting;
+    auto deadline = Clock::now() + timeouts.startup;
+    std::string reply;
+    while (Clock::now() < deadline) {
+        auto action = request.load();
+        if (action == VoiceRequest::Cancel || (state == State::Starting && action == VoiceRequest::Stop)) {
+            break;
+        }
+        if (action == VoiceRequest::Stop && state == State::Listening) {
+            if (send(child.fd, "stop\n", 5, MSG_NOSIGNAL | MSG_DONTWAIT) != 5) {
+                break;
+            }
+            state = State::Finishing;
+            deadline = Clock::now() + timeouts.finishing;
+        }
+        pollfd item{child.fd, POLLIN, 0};
+        int n = poll(&item, 1, 20);
+        if (n == 0 || (n < 0 && errno == EINTR)) {
+            continue;
+        }
+        if (n < 0) {
+            break;
+        }
+        char bytes[4096];
+        auto len = recv(child.fd, bytes, sizeof(bytes), MSG_DONTWAIT);
+        if (len < 0 && (errno == EINTR || errno == EAGAIN)) {
+            continue;
+        }
+        if (len == 0 && state == State::Finishing && reply.size() > 6
+            && reply.compare(0, 6, "final ") == 0 && child.successful(deadline, &request)
+            && request.load() == VoiceRequest::Stop) {
+            return reply.substr(6);
+        }
+        if (len <= 0 || reply.size() + size_t(len) > maxBytes + 6 || state == State::Listening) {
+            break;
+        }
+        reply.append(bytes, size_t(len));
+        if (state == State::Starting) {
+            if (std::string_view("ready\n").substr(0, reply.size()) != reply) {
+                break;
+            }
+            if (reply == "ready\n") {
+                reply.clear();
+                state = State::Listening;
+                deadline = Clock::now() + timeouts.recording;
+                ready();
+            }
+        } else if (reply.find_first_of("\0\r\n", reply.size() - size_t(len), 3) != std::string::npos) {
+            break;
+        }
+    }
+    send(child.fd, "cancel\n", 7, MSG_NOSIGNAL | MSG_DONTWAIT);
+    child.successful(Clock::now() + std::chrono::milliseconds(250));
+    return {};
+}
+
+} // namespace windlinux

@@ -277,6 +277,20 @@ bool isSwitchEvent(const fcitx::InputContextEvent& event)
 WindEngine::WindEngine(fcitx::Instance* instance) : instance_(instance)
 {
     dispatcher_.attach(&instance_->eventLoop());
+    if (auto path = std::getenv("WIND_INPUT_VOICE"); path && *path == '/') {
+        const char* key = std::getenv("WIND_INPUT_VOICE_KEY");
+        voiceShortcut_ = fcitx::Key(key ? key : "Control+Shift+F8");
+        if (voiceShortcut_.isValid() && !voiceShortcut_.isModifier()) {
+            voiceHelper_ = path;
+            voiceWatch_ = instance_->watchEvent(
+                fcitx::EventType::InputContextSurroundingTextUpdated, fcitx::EventWatcherPhase::Default,
+                [this](fcitx::Event&) {
+                    if (voiceWorker_.joinable() && !voiceTargetValid()) {
+                        cancelVoice();
+                    }
+                });
+        }
+    }
     keyHoldTimeoutMs_ = keyHoldTimeoutMs(std::getenv("WIND_KEY_HOLD_TIMEOUT_MS"));
     // 托盘运行时图标的目录要赶在各 UI 模块构建图标主题之前就在（见 HostUi.h ensureIconDirs）。
     if (!ensureIconDirs(userHicolorDir())) {
@@ -451,6 +465,10 @@ WindEngine::WindEngine(fcitx::Instance* instance) : instance_(instance)
         fcitx::EventType::InputContextCapabilityChanged, fcitx::EventWatcherPhase::Default,
         [this](fcitx::Event& e) {
             auto& ce = static_cast<fcitx::CapabilityChangedEvent&>(e);
+            if (voiceIC_.get() == ce.inputContext()
+                && ce.newFlags().testAny(fcitx::CapabilityFlag::PasswordOrSensitive)) {
+                cancelVoice();
+            }
             if (ce.inputContext() == focusedIC()
                 && ce.oldFlags().test(fcitx::CapabilityFlag::Preedit)
                     != ce.newFlags().test(fcitx::CapabilityFlag::Preedit)) {
@@ -507,6 +525,10 @@ void WindEngine::claimShiftTap(fcitx::KeyEvent& event)
 
 WindEngine::~WindEngine()
 {
+    voiceRequest_ = VoiceRequest::Cancel;
+    if (voiceWorker_.joinable()) {
+        voiceWorker_.join();
+    }
     // addon 卸载（fcitx5 退出 / 重载）时还按着的键：抬起，别把应用留在「Shift 按住」里。
     releaseHeldKeys("addon_unload");
     keyHoldExpiry_.reset();
@@ -955,6 +977,8 @@ void WindEngine::sendCtrlRaw(fcitx::InputContext* ic, uint32_t vk, uint8_t event
 
 void WindEngine::activate(const fcitx::InputMethodEntry&, fcitx::InputContextEvent& event)
 {
+    cancelVoice();
+    voiceHeld_ = 0;
     fcitx::InputContext* ic = event.inputContext();
     // 上一个 IC 还没失焦就有新 IC 获得焦点（没有焦点组的前端允许多个 IC 同时聚焦）：先替它
     // 收尾。否则它迟到的 FocusLost 会被服务端当作「旧宿主的陈旧失焦」丢弃（active token 已是
@@ -1003,6 +1027,8 @@ void WindEngine::reportFocus(fcitx::InputContext* ic)
 
 void WindEngine::deactivate(const fcitx::InputMethodEntry&, fcitx::InputContextEvent& event)
 {
+    cancelVoice();
+    voiceHeld_ = 0;
     fcitx::InputContext* ic = event.inputContext();
     focusUnreported_ = false; // 焦点都走了，不再补报（下次 activate 自会再报）
     // 按住的键先抬起，发给当初按下的那个 IC（通常就是正在失焦的这个）。
@@ -1043,6 +1069,7 @@ void WindEngine::deactivate(const fcitx::InputMethodEntry&, fcitx::InputContextE
 
 void WindEngine::reset(const fcitx::InputMethodEntry&, fcitx::InputContextEvent& event)
 {
+    cancelVoice();
     // 宿主要求重置（鼠标点击挪了光标、宿主主动 reset）：对位 Windows 的「组合被意外终止」。
     fcitx::InputContext* ic = event.inputContext();
     releaseHeldKeys("reset");
@@ -1070,6 +1097,10 @@ void WindEngine::keyEvent(const fcitx::InputMethodEntry&, fcitx::KeyEvent& event
     uint32_t sym = uint32_t(key.sym());
     uint32_t states = uint32_t(key.states());
     int code = key.code() != 0 ? key.code() : -int(sym); // 无硬件键码（DBus 合成）时退到 keysym
+    if (!voiceHelper_.empty() && voiceKey(event, code)) {
+        event.filterAndAccept();
+        return;
+    }
 
     // 大写锁定：本端先判（托盘图标立即换，不等服务端），见 CapsLockTracker。
     const std::optional<bool> caps = caps_.onKey(sym, states, event.isRelease());
