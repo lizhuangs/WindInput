@@ -1,4 +1,45 @@
-# 豆包输入法语音状态探针
+# 豆包输入法语音验证
+
+## Windows 原生听写
+
+`windows_capture.exe` 是独立的单次听写宿主。需要已安装并运行的豆包输入法、本机可用的麦克风和豆包的右 Alt 长按说话快捷键。已在 Windows x64 与豆包 1.1.3.7 实测。它会在自己的前台 RichEdit 中激活豆包，豆包按自身设置处理录音和联网识别。
+
+在仓库根目录用 x64 MSVC 开发者 PowerShell 构建和验证。
+
+```powershell
+$out = Join-Path $HOME 'build-cache/wi-native-voice'
+New-Item -ItemType Directory -Force $out | Out-Null
+cl.exe /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /MT /O2 "/Fo$out/windows_session_tests.obj" "/Fe$out/windows_session_tests.exe" scripts/voice/windows_session_tests.cpp
+& "$out/windows_session_tests.exe"
+cl.exe /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /MT /O2 "/Fo$out/windows_capture.obj" "/Fe$out/windows_capture.exe" scripts/voice/windows_capture.cpp
+& "$out/windows_capture.exe" --check
+```
+
+### 单次听写
+
+```powershell
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$text = & "$out/windows_capture.exe" --auto
+if ($LASTEXITCODE -eq 0) { $text }
+```
+
+1. 保持测试窗口在前台，编辑框留空。按住右 Alt，看到豆包波形后说话。
+2. 说完松开右 Alt。豆包负责停录和上屏，程序观察同一登录会话中豆包进程的 Windows Core Audio 采音状态。未观察到采音周期就不会交付文本。
+3. `--auto` 等待停录、按键释放、组字结束及文字稳定后自动退出。`--capture` 等待用户核对并按 Enter。`--check` 只检查服务与音频空闲状态，不弹窗、不启动录音。
+
+成功时退出码为 0，标准输出只含编辑框文字，重定向为 UTF-8，不附加换行。状态消息写入标准错误，调用方不要合并两条流。脚本若只接收一行，可直接使用上面的 PowerShell 示例，多行结果应按完整字节流读取。编辑框内容可能包含手动编辑，请勿输入无关内容。
+
+| 退出码 | 含义 |
+|---|---|
+| 1 | 参数无效、Esc 或关闭窗口 |
+| 2 | COM 初始化失败、未找到豆包服务、音频不可用或已在采音 |
+| 3、4 | 豆包配置激活失败或窗口初始化失败 |
+| 5、6 | 失焦、超时、目标变化或采音状态不可读 |
+| 7、8 | 无法确认停录或文字、录音重启、输出失败或超长 |
+
+**边界**。实际停止动作由用户松开物理右 Alt 触发。不要依赖程序退出、Esc 或失焦来停止第三方录音。如果波形仍在，请松开按键并通过豆包界面结束。程序每 120 毫秒采样一次，可能漏掉极短的录音。自动模式依据编辑框变化、IME 组字通知和两段 800 毫秒稳定等待判断结果，未收到厂商的最终结果回执。长时间润色或需要人工校正时用 `--capture`。录音开始后失焦、松键后采音持续 10 秒、停录后 15 秒仍无可用文本，或窗口打开超过 5 分钟时均放弃交付。当前未将文本转发到原应用。
+
+## 只读 RPC 探针
 
 默认构建是独立的只读 x64 测试程序，不接入 WindInput，也不启动豆包服务。无选项时校验正式安装的 DLL 并解析导出。加 `--query` 时向同一环境中已经运行的豆包服务发出一次状态查询。默认构建不请求录音、不读取识别文本、不提交内容。文末的联网实验需要另外编译。
 
@@ -50,7 +91,7 @@ wine64 "$probe" "C:/$app/doubaoime-rpc-new.dll" --query
 python3 scripts/voice/check_probe.py "$probe" "$dll" --service running
 ```
 
-## Windows 对照
+## Windows RPC 对照
 
 使用已经运行的同版服务。探针只锁定客户端 DLL 的哈希，不能证明服务端版本，测试前需核实服务进程的安装目录。
 

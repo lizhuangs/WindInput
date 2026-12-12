@@ -1,6 +1,6 @@
 # WindInput 语音输入设计（Linux 优先）
 
-状态为接口验证中。[独立探针](../../scripts/voice/README.md) 已在 Linux Wine 与 Windows 查询豆包输入法 1.1.3.7 的语音状态。Linux 隔离测试宿主已触发录音并观察到合成语音的流式识别，停止、取消和最终文本交付尚未通过。维持后端禁用。首个端到端验收目标是在 Linux 的 Fcitx5 输入框中，按一次快捷键说话，再按一次结束，原输入框只收到一次最终文本。百度 6.2.1.16 留作独立研究项。
+状态为接口验证中。[Windows 原生听写宿主](../../scripts/voice/README.md) 已跑通真实按键启动、松键停录及一次文本返回。Linux 隔离测试宿主已触发录音并观察到合成语音的流式识别，停止、取消和最终文本交付尚未通过。WindInput 核心尚未启用语音后端。Linux 端到端验收目标是在 Fcitx5 输入框中，按一次快捷键说话，再按一次结束，原输入框只收到一次最终文本。百度 6.2.1.16 留作独立研究项。
 
 ## 1. 接口证据与边界
 
@@ -86,7 +86,9 @@ Windows TSF ↔ wind-bridge ↔ wind-coordinator ↔ 语音宿主 ↔ 原生 x64
 
 ### Windows
 
-沿用同一协议，去掉 Wine。用 `push_to_token` 定向通知原 TSF 客户端。在 `wind_tsf/src/TextService.cpp` 与实际编辑会话之间保留会话 ID、文档上下文及代次，最终写入前复核。即使同一进程内切换输入框也要取消。未满足就绪条件时 `OnTestKeyDown` 透传。禁止失败后改投当前窗口。
+已实现的 `scripts/voice/windows_capture.cpp` 使用独立前台 RichEdit 和进程级 TSF 激活。测试中模拟按键未观察到采音；实际按住右 Alt 后检测到豆包进程开始采音，松键后检测到采音结束，专用编辑框收到带标点的识别文本。自动模式经标准输出交付一次，退出后复查采音空闲。此路径不使用旧 RPC 停止或领取文本，也没有验证能在后台控制录音。状态机及乱序、超时和二次录音测试见同目录 `windows_session.h` 和 `windows_session_tests.cpp`。
+
+独立宿主占用焦点，与上文原输入框失焦取消的约束冲突。接入 WindInput 前须先解决目标保留与用户确认，不能直接把宿主退出后的前台窗口当成原目标。后续用 `push_to_token` 定向通知原 TSF 客户端。在 `wind_tsf/src/TextService.cpp` 与实际编辑会话之间保留会话 ID、文档上下文及代次，最终写入前复核。即使同一进程内切换输入框也要取消。未满足就绪条件时 `OnTestKeyDown` 透传。禁止失败后改投当前窗口。
 
 ### 统一收尾与隐私
 
