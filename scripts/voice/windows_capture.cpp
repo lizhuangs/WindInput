@@ -15,6 +15,7 @@
 #include <string>
 
 #include "windows_session.h"
+#include "windows_target.h"
 
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "comctl32.lib")
@@ -119,7 +120,7 @@ bool activate_doubao() {
         && current.clsid == service && current.guidProfile == profile;
 }
 
-bool write_text(HWND edit) {
+bool write_text(HWND edit, voice::EditTarget* target) {
     const int length = GetWindowTextLengthW(edit);
     if (length <= 0 || length >= max_chars) {
         return false;
@@ -127,6 +128,10 @@ bool write_text(HWND edit) {
     std::wstring text(length + 1, 0);
     if (GetWindowTextW(edit, text.data(), length + 1) != length) {
         return false;
+    }
+    if (target) {
+        text.resize(length);
+        return target->insert(GetParent(edit), text);
     }
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
     DWORD mode = 0, written = 0;
@@ -170,7 +175,8 @@ LRESULT CALLBACK on_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-int listen(HWND hwnd, Window& window, IMMDeviceEnumerator* devices, DWORD pid, bool automatic) {
+int listen(HWND hwnd, Window& window, IMMDeviceEnumerator* devices, DWORD pid, bool automatic,
+           voice::EditTarget* target) {
     SetForegroundWindow(hwnd);
     SetFocus(window.edit);
     if (!activate_doubao()) {
@@ -191,11 +197,11 @@ int listen(HWND hwnd, Window& window, IMMDeviceEnumerator* devices, DWORD pid, b
             break;
         }
         if (enter || (msg.hwnd == hwnd && msg.message == WM_TIMER)) {
-            if (session.phase == Phase::Ready && GetTickCount64() < deadline
+            if (!target && session.phase == Phase::Ready && GetTickCount64() < deadline
                 && GetForegroundWindow() != hwnd) {
                 continue;
             }
-            if ((window.lost && session.phase != Phase::Ready) || GetForegroundWindow() != hwnd
+            if ((window.lost && (target || session.phase != Phase::Ready)) || GetForegroundWindow() != hwnd
                 || GetFocus() != window.edit || GetTickCount64() >= deadline) {
                 std::fputs("focus_lost_or_timeout\n", stderr);
                 return 5;
@@ -222,7 +228,8 @@ int listen(HWND hwnd, Window& window, IMMDeviceEnumerator* devices, DWORD pid, b
                     SetWindowTextW(window.status, L"录音已结束，等待豆包提交文字…");
                     std::fputs("stopped\n", stderr);
                 } else if (session.phase == Phase::Review) {
-                    SetWindowTextW(window.status, automatic ? L"文字已收到，稍后自动返回。"
+                    SetWindowTextW(window.status, target ? L"请核对文字，按 Enter 写入原输入框，Esc 放弃。"
+                                                           : automatic ? L"文字已收到，稍后自动返回。"
                                                            : L"请核对下方文字，按 Enter 返回结果，Esc 放弃。");
                     std::fputs("review\n", stderr);
                 } else if (session.phase == Phase::Failed) {
@@ -238,7 +245,7 @@ int listen(HWND hwnd, Window& window, IMMDeviceEnumerator* devices, DWORD pid, b
                     std::fputs("target_changed\n", stderr);
                     return 5;
                 }
-                return write_text(window.edit) ? 0 : 8;
+                return write_text(window.edit, target) ? 0 : 8;
             }
             continue;
         }
@@ -248,7 +255,7 @@ int listen(HWND hwnd, Window& window, IMMDeviceEnumerator* devices, DWORD pid, b
     return 1;
 }
 
-int run(bool capture, bool automatic) {
+int run(bool capture, bool automatic, voice::EditTarget* target) {
     const DWORD pid = find_service();
     ComPtr<IMMDeviceEnumerator> devices;
     if (!pid || FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
@@ -270,13 +277,15 @@ int run(bool capture, bool automatic) {
         return 4;
     }
     Window window;
-    HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"WindInput 语音测试 · 豆包",
+    HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"WindInput 语音输入 · 豆包",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, 600, 270,
         nullptr, nullptr, wc.hInstance, nullptr);
     if (!hwnd) {
         return 4;
     }
-    window.status = CreateWindowW(L"STATIC", L"按住右 Alt，看到波形后说「你好，今天是星期三」。\r\n说完松开右 Alt，等待窗口返回结果。请保持窗口在前台。",
+    window.status = CreateWindowW(L"STATIC", target
+        ? L"按住右 Alt，看到波形后说话，松开结束。\r\n核对后按 Enter 写入原输入框。切窗或按 Esc 放弃。"
+        : L"按住右 Alt，看到波形后说「你好，今天是星期三」。\r\n说完松开右 Alt，等待窗口返回结果。请保持窗口在前台。",
         WS_CHILD | WS_VISIBLE, 20, 18, 545, 46, hwnd, nullptr, wc.hInstance, nullptr);
     window.edit = CreateWindowExW(WS_EX_CLIENTEDGE, MSFTEDIT_CLASS, L"",
         WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL,
@@ -293,8 +302,11 @@ int run(bool capture, bool automatic) {
     SendMessageW(window.edit, EM_SETEDITSTYLE, SES_USECTF, SES_USECTF);
     SendMessageW(window.edit, EM_SETEVENTMASK, 0, ENM_CHANGE);
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, LONG_PTR(&window));
-    ShowWindow(hwnd, SW_SHOW);
-    const int result = listen(hwnd, window, devices.Get(), pid, automatic);
+    int result = 5;
+    if (!target || target->ready()) {
+        ShowWindow(hwnd, SW_SHOW);
+        result = listen(hwnd, window, devices.Get(), pid, automatic, target);
+    }
     DestroyWindow(hwnd);
     DeleteObject(font);
     return result;
@@ -302,15 +314,28 @@ int run(bool capture, bool automatic) {
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
+    const bool insert = argc == 2 && !wcscmp(argv[1], L"--insert");
     if (argc != 2 || (wcscmp(argv[1], L"--check") && wcscmp(argv[1], L"--capture")
-                      && wcscmp(argv[1], L"--auto"))) {
-        std::fputs("usage: windows_capture --check | --capture | --auto\n", stderr);
+                      && wcscmp(argv[1], L"--auto") && !insert)) {
+        std::fputs("usage: windows_capture --check | --capture | --auto | --insert\n", stderr);
         return 1;
+    }
+    voice::EditTarget target;
+    if (insert && !target.bind()) {
+        MessageBoxW(nullptr, L"请在可写的原生编辑框中启动听写，且不要选中文字。",
+                    L"WindInput 语音输入", MB_OK | MB_ICONINFORMATION);
+        return 9;
     }
     if (FAILED(OleInitialize(nullptr))) {
         return 2;
     }
-    const int result = run(wcscmp(argv[1], L"--check") != 0, !wcscmp(argv[1], L"--auto"));
+    const int result = run(wcscmp(argv[1], L"--check") != 0, !wcscmp(argv[1], L"--auto"),
+                           insert ? &target : nullptr);
     OleUninitialize();
+    if (insert && result > 1 && result != 5) {
+        MessageBoxW(nullptr, result == 8 ? L"未能确认写入。请先检查原输入框，避免重复输入。"
+            : L"听写未完成。请检查豆包输入法、录音设备和识别结果。",
+            L"WindInput 语音输入", MB_OK | MB_ICONWARNING);
+    }
     return result;
 }

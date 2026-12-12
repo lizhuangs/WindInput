@@ -13,7 +13,27 @@ cl.exe /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /MT /O2 "/Fo$out/windows_session_
 & "$out/windows_session_tests.exe"
 cl.exe /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /MT /O2 "/Fo$out/windows_capture.obj" "/Fe$out/windows_capture.exe" scripts/voice/windows_capture.cpp
 & "$out/windows_capture.exe" --check
+cl.exe /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /MT /O2 "/Fo$out/windows_insert.obj" "/Fe$out/windows_insert.exe" scripts/voice/windows_capture.cpp /link /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup
+cl.exe /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /MT /O2 "/Fo$out/windows_target_tests.obj" "/Fe$out/windows_target_tests.exe" scripts/voice/windows_target_tests.cpp
+& "$out/windows_target_tests.exe"
 ```
+
+### 从 WindInput 快捷键回填（实验）
+
+`windows_insert.exe` 与命令行宿主共用源码。GUI 构建避免弹出控制台抢走目标焦点。先把程序放在固定目录。在 WindInput 的全局自定义按键中加入以下绑定，路径改成实际位置。保留原有绑定，选择未占用的组合键，删除这条绑定即可停用。
+
+```toml
+[keys.key_actions]
+"ctrl+shift+f8" = 'command:proc.run("D:/Tools/windows_insert.exe", "--insert")'
+```
+
+1. 在原生编辑框内放好光标，结束当前组字并取消选区。按快捷键，保持焦点不变，等听写窗口出现。
+2. 按住右 Alt 说话，松开后等待核对提示。按 Enter 归还焦点并写入一次，Esc 或切窗放弃。写入结果不确定时请检查原框，程序不会重试。
+3. 只支持同一界面线程内的 `Edit`、`RichEdit20W`、`RichEdit50W`，单次结果限单行，写入后总长度须少于 65535 个 UTF-16 码元。密码、只读、数字框和已有选区会被拒绝。网页、自绘控件和多数 Electron 应用暂不支持。
+
+绑定的是辅助进程启动时的前台控件，快捷键到启动之间存在时间差。程序检查窗口、线程、进程、控件、选区和长度，并监听原控件的内容变化与销毁事件。不会读取原文、使用剪贴板或模拟粘贴。应用可能不发送事件或自行过滤输入，尤其是复用同一控件切换文档时，无法保证文档身份。只在普通、非敏感的编辑框中试用。命令绑定会占用该快捷键，即使目标不支持回填。
+
+自动测试会短暂切换两个测试进程的窗口，无需豆包或录音。手动联调可运行 `& "$out/windows_target_tests.exe" --demo`，前台测试框会启动同目录的 GUI 宿主。按上面的步骤听写并确认，成功时输出 `inserted_at_caret=1 other_unchanged=1`。它检查文字是否插在 A 和 B 之间以及另一框是否保持原样，不输出听写内容。该测试不经过 WindInput 的快捷键分派。
 
 ### 单次听写
 
@@ -36,8 +56,9 @@ if ($LASTEXITCODE -eq 0) { $text }
 | 3、4 | 豆包配置激活失败或窗口初始化失败 |
 | 5、6 | 失焦、超时、目标变化或采音状态不可读 |
 | 7、8 | 无法确认停录或文字、录音重启、输出失败或超长 |
+| 9 | 回填模式未能绑定原输入框 |
 
-**边界**。实际停止动作由用户松开物理右 Alt 触发。不要依赖程序退出、Esc 或失焦来停止第三方录音。如果波形仍在，请松开按键并通过豆包界面结束。程序每 120 毫秒采样一次，可能漏掉极短的录音。自动模式依据编辑框变化、IME 组字通知和两段 800 毫秒稳定等待判断结果，未收到厂商的最终结果回执。长时间润色或需要人工校正时用 `--capture`。录音开始后失焦、松键后采音持续 10 秒、停录后 15 秒仍无可用文本，或窗口打开超过 5 分钟时均放弃交付。当前未将文本转发到原应用。
+**边界**。实际停止动作由用户松开物理右 Alt 触发。不要依赖程序退出、Esc 或失焦来停止第三方录音。如果波形仍在，请松开按键并通过豆包界面结束。程序每 120 毫秒采样一次，可能漏掉极短的录音。自动模式依据编辑框变化、IME 组字通知和两段 800 毫秒稳定等待判断结果，未收到厂商的最终结果回执。长时间润色或需要人工校正时用 `--capture`。录音开始后失焦、松键后采音持续 10 秒、停录后 15 秒仍无可用文本，或窗口打开超过 5 分钟时均放弃交付。仅 `--insert` 在确认后尝试回填，此模式不向标准输出写入文字。
 
 ## 只读 RPC 探针
 
