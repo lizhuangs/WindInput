@@ -34,6 +34,10 @@ static int mock(const std::string& mode)
         std::cout << std::string(65537, 'x');
     } else if (mode == "duplicate") {
         std::cout << "one\nfinal two";
+    } else if (mode == "controls") {
+        std::cout << "one\ttwo";
+    } else if (mode == "delete") {
+        std::cout << "a\x7f";
     } else if (mode != "empty") {
         std::cout << "清风🌿";
     }
@@ -60,7 +64,7 @@ int main()
 
     testharness::g_case = "仅接收停止后同一进程成功返回的单条文本";
     CHECK(run("ok") == "清风🌿");
-    for (auto mode : {"silent", "early", "hang", "long", "duplicate", "empty", "fail"}) {
+    for (auto mode : {"silent", "early", "hang", "long", "duplicate", "empty", "fail", "controls", "delete"}) {
         CHECK(run(mode).empty());
     }
     CHECK(run("ok", VoiceRequest::Cancel).empty());

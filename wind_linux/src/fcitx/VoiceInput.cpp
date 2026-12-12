@@ -38,6 +38,7 @@ void WindEngine::voiceStatus(const char* message)
 void WindEngine::cancelVoice()
 {
     if (voiceRequest_.exchange(VoiceRequest::Cancel) != VoiceRequest::Cancel) {
+        voiceReady_ = false;
         voiceStatus("");
         voiceIC_.unwatch();
         voicePosition_.reset();
@@ -82,7 +83,10 @@ bool WindEngine::voiceKey(fcitx::KeyEvent& event, int code)
     bool trigger = event.key().check(voiceShortcut_);
     if (voiceRequest_ != VoiceRequest::Cancel) {
         if (trigger) {
-            if (voiceRequest_.exchange(VoiceRequest::Stop) == VoiceRequest::Listen) {
+            // 以主线程收到就绪通知为界，避免启动期间按键撞上工作线程的 ready。
+            if (!voiceReady_) {
+                cancelVoice();
+            } else if (voiceRequest_.exchange(VoiceRequest::Stop) == VoiceRequest::Listen) {
                 voiceStatus("正在结束听写…");
             }
         } else {
@@ -107,6 +111,7 @@ bool WindEngine::voiceKey(fcitx::KeyEvent& event, int code)
                         if (!voiceTargetValid()) {
                             cancelVoice();
                         } else if (voiceRequest_ == VoiceRequest::Listen) {
+                            voiceReady_ = true;
                             voiceStatus("正在听写，再按快捷键结束，Esc 取消");
                         }
                     });

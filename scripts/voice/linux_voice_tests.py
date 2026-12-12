@@ -53,7 +53,8 @@ class VoiceTests(unittest.TestCase):
                 voice.start_host("wine", Path("/"), service)
             self.assertEqual(spawn.call_count, 1)
 
-    def simulate(self, result, *, active=False, status=0, cancel=False):
+    def simulate(self, result, *, active=False, status=0, cancel=False, late_idle=False,
+                 cancel_after_result=False):
         helper = Mock()
         helper.poll.return_value = None
         helper.communicate.return_value = (result, None)
@@ -62,29 +63,49 @@ class VoiceTests(unittest.TestCase):
         display.poll.return_value = None
         output = io.BytesIO()
         key = Mock()
-        commands = [None, None, None, RuntimeError("Cancelled") if cancel else "stop", None]
+        commands = [None] * 4 + [RuntimeError("Cancelled") if cancel else "stop", None]
+        if cancel_after_result:
+            commands.append(RuntimeError("Cancelled"))
+        audio = iter([False, False, True, active or late_idle])
+        ticks = iter(range(1000))
         with patch("linux_voice.check_build"), patch("linux_voice.start_host", return_value=helper), \
                 patch("linux_voice.start_service", return_value=helper), patch("subprocess.run"), \
                 patch("linux_voice.alt_key", return_value=key), patch("sys.stdout", buffer=output), \
-                patch("linux_voice.recording", side_effect=[False, False, True, active]), \
+                patch("linux_voice.recording", side_effect=lambda: next(audio, active)), \
+                patch("time.monotonic", side_effect=lambda: next(ticks)), \
                 patch("select.select", return_value=([helper.stdout], [], [])), \
-                patch("linux_voice.control", side_effect=commands):
+                patch("linux_voice.control", side_effect=commands + [None] * 30):
             try:
                 voice.capture(Path("/"), "wine", display)
             finally:
                 self.assertEqual([call.args for call in key.call_args_list], [(True,), (False,)])
         return output.getvalue()
 
+    def test_cancel_while_opening_display_never_presses_alt(self):
+        helper = Mock()
+        helper.poll.return_value = None
+        with patch("linux_voice.check_build"), patch("linux_voice.start_host", return_value=helper), \
+                patch("linux_voice.start_service", return_value=helper), patch("subprocess.run"), \
+                patch("linux_voice.recording", return_value=False), patch("linux_voice.alt_key") as key, \
+                patch("linux_voice.control", side_effect=[None, None, None, RuntimeError("Cancelled")]):
+            with self.assertRaisesRegex(RuntimeError, "Cancelled"):
+                voice.capture(Path("/"), "wine", helper)
+            key.return_value.assert_not_called()
+
     def test_only_final_text_after_mic_release(self):
         reply = "final 风".encode()
         self.assertEqual(self.simulate(reply), reply)
+        self.assertEqual(self.simulate(reply, late_idle=True), reply)
+        with self.assertRaisesRegex(RuntimeError, "Cancelled"):
+            self.simulate(reply, late_idle=True, cancel_after_result=True)
         for opts in [dict(active=True), dict(status=1), dict(cancel=True)]:
             with self.assertRaises(RuntimeError):
                 self.simulate(reply, **opts)
 
     def test_rejects_malformed_result(self):
         for bad in [b"", b"partial ab", b"final  ", b"final a\nfinal b", b"final a\x00b",
-                    b"final " + b"x" * 65537, b"final \xff"]:
+                    b"final " + b"x" * 65537, b"final \xff", b"final a\tb", b"final a\x1bb",
+                    b"final a\x7fb"]:
             with self.assertRaises((ValueError, RuntimeError)):
                 self.simulate(bad)
 

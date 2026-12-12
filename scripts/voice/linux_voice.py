@@ -172,6 +172,8 @@ def capture(prefix, wine, display):
     if control(0.35) or recording() or host.poll() is not None:
         raise RuntimeError("Host lost")
     alt = alt_key()
+    if control(0) or display.poll() is not None or service.poll() is not None:
+        raise RuntimeError("Stopped before keypress")
     alt(True)
     try:
         deadline = time.monotonic() + 8
@@ -187,16 +189,23 @@ def capture(prefix, wine, display):
     finally:
         alt(False)
     deadline = time.monotonic() + 16
+    reply = None
     while time.monotonic() < deadline:
         if control(0.05) or service.poll() is not None or display.poll() is not None:
             break
-        if host.stdout not in select.select([host.stdout], [], [], 0)[0]:
+        if reply is None:
+            if host.stdout not in select.select([host.stdout], [], [], 0)[0]:
+                continue
+            reply, _ = host.communicate(timeout=2)
+            if host.returncode or not reply.startswith(b"final ") or len(reply) > 65542:
+                break
+            text = reply[6:].decode("utf-8")
+            if not text.strip() or any(ord(c) < 32 or c == "\x7f" for c in text):
+                break
+        # 最终文字和音频状态来自两个进程，任一先到都要在同一截止时间内等到另一项。
+        if recording():
             continue
-        reply, _ = host.communicate(timeout=2)
-        if host.returncode or not reply.startswith(b"final ") or recording():
-            break
-        text = reply[6:].decode("utf-8")
-        if not text.strip() or len(reply) > 65542 or any(c in text for c in "\r\n\0"):
+        if time.monotonic() >= deadline or control(0):
             break
         sys.stdout.buffer.write(reply)
         sys.stdout.buffer.flush()

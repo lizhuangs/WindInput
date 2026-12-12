@@ -66,6 +66,15 @@ async def run():
     if wav := os.environ.get("WIND_SYNTHETIC_WAV"):
         await synthetic(context, shortcut, wav)
         return
+    # 宿主暂不发送 ready，启动阶段第二次按键必须发 cancel。
+    work = Path(os.environ["W"])
+    (work / "starting").touch()
+    await shortcut()
+    async with asyncio.timeout(3):
+        while not (work / "waiting").exists():
+            await asyncio.sleep(0.05)
+    await shortcut()
+    assert (work / "cancelled").exists() and not context.commits
     await shortcut(True)
     assert not context.commits
     await shortcut()
@@ -98,6 +107,13 @@ async def run():
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--fixture"]:
+        work = Path(os.environ["W"])
+        if (work / "starting").exists():
+            (work / "starting").unlink()
+            (work / "waiting").touch()
+            if sys.stdin.readline() == "cancel\n":
+                (work / "cancelled").touch()
+            sys.exit(0)
         print("ready", flush=True)
         if sys.stdin.readline() == "stop\n":
             sys.stdout.write("final 清风语音")

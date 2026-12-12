@@ -10,6 +10,7 @@ mkdir -p "$W/fcitx" "$W/run" "$W/home"
 chmod 700 "$W/run"
 export XDG_RUNTIME_DIR="$W/run" HOME="$W/home" XDG_CONFIG_HOME="$W/config" XDG_DATA_HOME="$W/data" XDG_CACHE_HOME="$W/cache"
 export FCITX_CONFIG_HOME="$W/fcitx"
+export WIND_INPUT_RUNTIME_DIR="$W/run/WindInput"
 export FCITX_ADDON_DIRS="$build:$(pkg-config --variable=libdir Fcitx5Core)/fcitx5"
 export FCITX_DATA_DIRS="$build/share/fcitx5:$(pkg-config --variable=prefix Fcitx5Core)/share/fcitx5"
 export PYTHONDONTWRITEBYTECODE=1

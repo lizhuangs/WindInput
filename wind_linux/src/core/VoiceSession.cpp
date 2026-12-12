@@ -1,5 +1,6 @@
 #include "VoiceSession.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <csignal>
 #include <fcntl.h>
@@ -154,7 +155,10 @@ std::string runVoice(const std::string& helper, const std::atomic<VoiceRequest>&
                 deadline = Clock::now() + timeouts.recording;
                 ready();
             }
-        } else if (reply.find_first_of("\0\r\n", reply.size() - size_t(len), 3) != std::string::npos) {
+        } else if (std::any_of(bytes, bytes + len, [](unsigned char c) {
+                       return c < 32 || c == 127;
+                   })) {
+            // 终端等宿主可能把控制字符当作命令，第三方听写程序也必须遵守此限制。
             break;
         }
     }

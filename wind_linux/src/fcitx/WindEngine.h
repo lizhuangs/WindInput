@@ -193,6 +193,7 @@ private:
     std::string voiceHelper_;
     fcitx::Key voiceShortcut_;
     int voiceHeld_ = 0;
+    bool voiceReady_ = false;
     std::thread voiceWorker_;
     std::atomic<VoiceRequest> voiceRequest_{VoiceRequest::Cancel};
     fcitx::TrackableObjectReference<fcitx::InputContext> voiceIC_;
