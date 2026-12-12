@@ -146,8 +146,9 @@ bool write_text(HWND edit, Destination* target) {
     if (GetWindowTextW(edit, text.data(), length + 1) != length) {
         return false;
     }
+    text.resize(length);
+    if (!voice::valid_text(text)) return false;
     if (target) {
-        text.resize(length);
         return target->insert(GetParent(edit), text);
     }
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -257,7 +258,9 @@ int listen(HWND hwnd, Window& window, IMMDeviceEnumerator* devices, DWORD pid, b
             }
             const bool submit = automatic ? session.auto_ready(GetTickCount64())
                                           : enter && before == Phase::Review;
-            if (submit && session.confirm()) {
+            // 长按 Enter 跨过核对提示时，系统的重复按键不能替用户确认。
+            const bool repeated = !automatic && enter && (msg.lParam & (1L << 30)) != 0;
+            if (submit && session.confirm(repeated)) {
                 if (window.lost || GetForegroundWindow() != hwnd || GetFocus() != window.edit
                     || find_service() != pid) {
                     std::fputs("target_changed\n", stderr);

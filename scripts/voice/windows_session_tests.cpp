@@ -1,5 +1,8 @@
 #include "windows_session.h"
 
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <cassert>
 
 using voice::Phase;
@@ -24,6 +27,7 @@ void test_confirm_once() {
     s.sample(2199, false, false, true, true);
     assert(!s.confirm());
     s.sample(2200, false, false, true, true);
+    assert(!s.confirm(true));
     assert(s.confirm());
     s.sample(2300, true, false, true, true);
     assert(!s.confirm());
@@ -83,7 +87,40 @@ void test_auto_delivery() {
     assert(!s.auto_ready(3400));
 }
 
+// 核对可以超过首次结果的等待时限。修改后仍需等新文本稳定。
+void test_long_review() {
+    Session s;
+    s.sample(0, true, false, false, false);
+    s.sample(100, false, false, true, true);
+    s.sample(900, false, false, true, true);
+    assert(s.phase == Phase::Review);
+    s.changed(20000);
+    s.sample(20010, false, false, true, true);
+    assert(s.phase == Phase::Waiting && !s.confirm());
+    s.sample(20800, false, false, true, true);
+    assert(s.confirm());
+}
+
+// 录音前已存在的编辑内容不能混入本次识别结果。
+void test_text_before_recording() {
+    Session s;
+    s.sample(10, false, false, true, true);
+    s.sample(100, true, false, true, false);
+    s.sample(200, false, false, true, true);
+    s.sample(1100, false, false, true, true);
+    assert(s.phase == Phase::Failed && !s.confirm());
+}
+
 int main() {
+    assert(voice::valid_text(L"你好，WindInput 🌿"));
+    assert(!voice::valid_text(L""));
+    assert(!voice::valid_text(L"abc\tdef"));
+    assert(!voice::valid_text(L"abc\r\ndef"));
+    assert(!voice::valid_text(L"abc\x7f"));
+    assert(!voice::valid_text(L"abc\x1b"));
+    assert(!voice::valid_text(std::wstring_view(L"a\0b", 3)));
+    test_long_review();
+    test_text_before_recording();
     test_confirm_once();
     test_late_text();
     test_restarted();
