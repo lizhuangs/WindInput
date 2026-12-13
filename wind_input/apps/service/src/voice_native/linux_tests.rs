@@ -20,7 +20,8 @@ fn simulate(command: &[u8], samples: &[u8]) -> Option<Vec<u8>> {
     let status = control.try_clone().unwrap();
     std::thread::scope(|scope| {
         let (sent, received) = std::sync::mpsc::channel();
-        let worker = scope.spawn(move || capture(control, mic, status, |bytes| sent.send(bytes.to_vec()).ok()));
+        let worker = scope
+            .spawn(move || capture(control, mic, status, |bytes| sent.send(bytes.to_vec()).ok()));
         writer.write_all(samples).unwrap();
         host.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         let mut ready = [0; 6];

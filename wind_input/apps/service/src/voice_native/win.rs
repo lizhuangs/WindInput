@@ -216,7 +216,9 @@ impl Microphone {
         let mut device = HWAVEIN::default();
         let mut pcm = vec![0; MAX_PCM];
         // 用短缓冲区确保停录能取回已采集的帧，避免驱动等待整段录音填满。
-        let done: Box<[_]> = (0..MAX_PCM / 3200).map(|_| AtomicBool::new(false)).collect();
+        let done: Box<[_]> = (0..MAX_PCM / 3200)
+            .map(|_| AtomicBool::new(false))
+            .collect();
         let headers = pcm
             .chunks_mut(3200)
             .zip(&done)
@@ -229,7 +231,15 @@ impl Microphone {
             .collect();
         // SAFETY: 每个成功打开的设备由 Drop 复位并释放缓冲区。
         unsafe {
-            if waveInOpen(Some(&mut device), WAVE_MAPPER, &format, recorded as *const () as usize, 0, CALLBACK_FUNCTION) != 0 {
+            if waveInOpen(
+                Some(&mut device),
+                WAVE_MAPPER,
+                &format,
+                recorded as *const () as usize,
+                0,
+                CALLBACK_FUNCTION,
+            ) != 0
+            {
                 return None;
             }
             let mut mic = Self {

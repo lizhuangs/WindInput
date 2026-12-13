@@ -1,8 +1,8 @@
 //! 录音线程不等待网络。积压超过五秒时放弃整次听写，不静默丢帧。
 use super::{FRAME_BYTES, NETWORK, Session};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -23,7 +23,9 @@ pub(super) enum Source<'a> {
 
 impl Source<'_> {
     pub fn check(&self) -> Result<(), &'static str> {
-        if let Self::Live(_, cancelled) = self && cancelled.load(Ordering::Acquire) {
+        if let Self::Live(_, cancelled) = self
+            && cancelled.load(Ordering::Acquire)
+        {
             return Err(CANCELLED);
         }
         Ok(())
@@ -36,11 +38,16 @@ impl Source<'_> {
                 let mut pcm = [0; FRAME_BYTES];
                 let start = (index * FRAME_BYTES).min(bytes.len());
                 let end = (start + FRAME_BYTES).min(bytes.len());
-                pcm[..end-start].copy_from_slice(&bytes[start..end]);
-                Ok(Frame { pcm, last: index > 0 && end == bytes.len() })
+                pcm[..end - start].copy_from_slice(&bytes[start..end]);
+                Ok(Frame {
+                    pcm,
+                    last: index > 0 && end == bytes.len(),
+                })
             }
             Self::Live(rx, _) => {
-                let frame = rx.recv_timeout(Duration::from_secs(61)).map_err(|_| CANCELLED)?;
+                let frame = rx
+                    .recv_timeout(Duration::from_secs(61))
+                    .map_err(|_| CANCELLED)?;
                 self.check()?;
                 Ok(frame)
             }
@@ -68,12 +75,24 @@ impl Session {
 }
 
 impl VoiceStream {
-    fn spawn(run: impl FnOnce(Source<'_>) -> Result<String, &'static str> + Send + 'static) -> Result<Self, &'static str> {
+    fn spawn(
+        run: impl FnOnce(Source<'_>) -> Result<String, &'static str> + Send + 'static,
+    ) -> Result<Self, &'static str> {
         let (sender, rx) = sync_channel(QUEUE);
         let cancelled = Arc::new(AtomicBool::new(false));
         let signal = cancelled.clone();
-        let worker = thread::Builder::new().spawn(move || run(Source::Live(&rx, &signal))).map_err(|_| NETWORK)?;
-        Ok(Self { sender, cancelled, worker: Some(worker), buffer: [0; FRAME_BYTES], used: 0, total: 0, stopped: false })
+        let worker = thread::Builder::new()
+            .spawn(move || run(Source::Live(&rx, &signal)))
+            .map_err(|_| NETWORK)?;
+        Ok(Self {
+            sender,
+            cancelled,
+            worker: Some(worker),
+            buffer: [0; FRAME_BYTES],
+            used: 0,
+            total: 0,
+            stopped: false,
+        })
     }
 
     /// 输入任意分块的 16 kHz 单声道 S16LE。出错后必须放弃本轮。
@@ -87,7 +106,7 @@ impl VoiceStream {
                 self.emit(false)?;
             }
             let n = bytes.len().min(FRAME_BYTES - self.used);
-            self.buffer[self.used..self.used+n].copy_from_slice(&bytes[..n]);
+            self.buffer[self.used..self.used + n].copy_from_slice(&bytes[..n]);
             self.used += n;
             bytes = &bytes[n..];
         }
@@ -96,7 +115,12 @@ impl VoiceStream {
 
     fn emit(&mut self, last: bool) -> Result<(), &'static str> {
         self.buffer[self.used..].fill(0);
-        self.sender.try_send(Frame { pcm: self.buffer, last }).map_err(|_| NETWORK)?;
+        self.sender
+            .try_send(Frame {
+                pcm: self.buffer,
+                last,
+            })
+            .map_err(|_| NETWORK)?;
         self.used = 0;
         Ok(())
     }
@@ -124,7 +148,12 @@ impl VoiceStream {
         if !self.stopped && !self.is_finished() {
             return Err(CANCELLED);
         }
-        let text = self.worker.take().ok_or(NETWORK)?.join().map_err(|_| NETWORK)??;
+        let text = self
+            .worker
+            .take()
+            .ok_or(NETWORK)?
+            .join()
+            .map_err(|_| NETWORK)??;
         if !self.stopped {
             return Err(CANCELLED);
         }
