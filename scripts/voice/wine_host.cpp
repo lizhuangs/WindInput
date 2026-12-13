@@ -7,6 +7,9 @@
 #include <cstdio>
 #include <cstring>
 #include "wine_result.h"
+#ifdef WIND_VOICE_PROBE
+#include "wine_probe.h"
+#endif
 
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "user32.lib")
@@ -63,7 +66,11 @@ int run_document(ITfThreadMgr* manager, TfClientId client, HWND window, bool cap
     int result = 5;
     bool ready = false;
     constexpr UINT_PTR timer = 1;
+#ifdef WIND_VOICE_PROBE
+    WineProbe output;
+#else
     WineResult output;
+#endif
     const auto deadline = GetTickCount64() + (capture ? 100000 : 30000);
     if (SetTimer(window, timer, capture ? 30 : 250, nullptr)) {
         MSG msg{};

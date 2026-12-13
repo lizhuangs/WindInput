@@ -130,3 +130,18 @@ sh scripts/linux/voice-guest-e2e.sh --allow-online-synthetic \
 unshare --user --map-root-user --mount --pid --mount-proc --fork --kill-child \
   sh scripts/linux/voice-e2e.sh build/voice --allow-online-synthetic synthetic.wav
 ```
+
+### 排查分句截断
+
+仅在上述私有合成音源环境中使用诊断宿主，联网前需明确授权。用单独的空前缀执行 `--prepare`，宿主参数传入下列诊断版。不要将它打入发行包或覆盖日常使用的宿主。
+
+```sh
+x86_64-w64-mingw32-g++-posix -std=c++17 -O2 -static -s -DWIND_VOICE_PROBE \
+  scripts/voice/wine_host.cpp -o wine_probe.exe -lole32 -luser32 -luuid
+```
+
+诊断版要求 `PULSE_SOURCE=synthetic`。每次独立听写后读取 `$WIND_VOICE_PREFIX/drive_c/wind-probe.tsv`。文件按行追加，三列依次为本次宿主启动观察后的毫秒数、事件和 UTF-16 码元数。只在 `change` 事件记录长度，空剪贴板和没有可读文本时记 0。其余事件为右 Alt 按下、松开（`down`、`up`）、首次输出（`first`）及观察结束（`end`）。不写入文本或录音。
+
+首条结果写入管道后，诊断版继续观察 3 秒再退出。桥接等待 EOF，因而实验期间会延后回填。宿主约每 30 毫秒轮询一次，可能漏掉两次轮询之间的短暂更新。缺少 `end` 时不能认定观察窗口已完整覆盖。常规构建不包含探针。
+
+对照时固定两段合成语音，裁掉首尾静音，分别插入 0、0.5、1、2、3 秒静音。检查虚拟音源上的实际声段跨度、最大静音间隔以及豆包录音流的活跃区间。分别核对前后段关键词是否出现，避免仅依据结果长度判断完整性。
