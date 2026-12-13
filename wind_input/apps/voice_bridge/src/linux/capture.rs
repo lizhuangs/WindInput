@@ -1,5 +1,5 @@
 use super::display::Desktop;
-use super::process::{Process, listening, quiet, stop};
+use super::process::{Process, listening, quiet, start, stop};
 use anyhow::{Result, bail, ensure};
 use std::io::Write;
 use std::path::Path;
@@ -52,15 +52,17 @@ fn service(desktop: &Desktop, wine: &Path, app: &Path) -> Result<Process> {
     bail!("Wine service unavailable")
 }
 
-fn host(desktop: &Desktop, wine: &Path, app: &Path, service: &mut Process) -> Result<Process> {
+fn host(desktop: &Desktop, wine: &Path, app: &Path, service: &mut Process, standby: bool) -> Result<(Process,bool)> {
     let until = deadline(26);
+    let exe = std::env::var_os("WIND_VOICE_SESSION_HOST").filter(|p| Path::new(p).is_absolute()).unwrap_or_else(|| "C:/wine_host.exe".into());
     for _ in 0..2 {
         listening(300)?;
         service.alive()?;
         let mut host = Process::piped(
             desktop
                 .command(wine)
-                .args(["C:/wine_host.exe", "--private-capture"])
+                .env("WIND_VOICE_REUSE", if standby { "1" } else { "0" })
+                .arg(&exe).arg("--private-capture")
                 .current_dir(app),
         )?;
         let line = host.read(until, 64, true, true)?;
@@ -68,7 +70,10 @@ fn host(desktop: &Desktop, wine: &Path, app: &Path, service: &mut Process) -> Re
             line.as_slice(),
             b"host_focus=ready\r\n" | b"host_focus=ready\n"
         ) {
-            return Ok(host);
+            return Ok((host,false));
+        }
+        if standby && matches!(line.as_slice(), b"host_focus=standby\r\n" | b"host_focus=standby\n") {
+            return Ok((host,true));
         }
         // 仅在首次按键之前重试明确的初始化错误。
         if !line.is_empty() || !matches!(host.wait(deadline(1))?.code(), Some(2..=6 | 8)) {
@@ -120,10 +125,15 @@ fn validate(reply: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn finish(mut host: Process, mut alive: impl FnMut() -> Result<()>) -> Result<Vec<u8>> {
+fn finish(host: &mut Process, reuse: bool, mut alive: impl FnMut() -> Result<()>) -> Result<Vec<u8>> {
     let until = deadline(16);
-    let reply = host.read(until, 65542, false, true)?;
-    ensure!(host.wait(until)?.success(), "Host failed");
+    let mut reply = host.read(until, 65544, reuse, true)?;
+    if reuse {
+        ensure!(reply.pop() == Some(b'\n'), "Incomplete final text");
+        if reply.last() == Some(&b'\r') {reply.pop();}
+    } else {
+        ensure!(host.wait(until)?.success(), "Host failed");
+    }
     validate(&reply)?;
     // 最终文本和采音结束信号可能以任意顺序到达，缺一不可。
     loop {
@@ -140,12 +150,46 @@ fn finish(mut host: Process, mut alive: impl FnMut() -> Result<()>) -> Result<Ve
     }
 }
 
-pub(super) fn run(prefix: &Path, app: &Path, wine: &Path, mut desktop: Desktop) -> Result<()> {
+fn await_start(reuse: bool, mut alive: impl FnMut() -> Result<()>) -> Result<bool> {
+    // 旧宿主总时限为 100 秒，需为采音和收尾保留时间。
+    let until = deadline(if reuse {60} else {10});
+    let mut out = std::io::stdout().lock();
+    out.write_all(b"armed\n")?;
+    out.flush()?;
+    while Instant::now() < until {
+        if start(250)? {
+            return Ok(true);
+        }
+        alive()?;
+    }
+    Ok(false)
+}
+
+pub(super) fn run(prefix: &Path, app: &Path, wine: &Path, mut desktop: Desktop, standby: bool) -> Result<()> {
     ensure!(!recording()?, "Recorder busy");
     let marker = prefix.join(CAPTURE_READY);
-    let warm = marker.is_file();
     let mut service = service(&desktop, wine, app)?;
-    let mut host = host(&desktop, wine, app, &mut service)?;
+    let (mut host, reuse) = host(&desktop, wine, app, &mut service, standby)?;
+    loop {
+        let Some(mut reply) = capture(&marker, &mut desktop, &mut service, &mut host, standby, reuse)? else {
+            return Ok(());
+        };
+        if standby {
+            reply.push(b'\n');
+        }
+        let mut out = std::io::stdout().lock();
+        out.write_all(&reply)?;
+        out.flush()?;
+        if !reuse {
+            return Ok(());
+        }
+        let line = host.read(deadline(5), 64, true, true)?;
+        ensure!(matches!(line.as_slice(), b"host_focus=standby\r\n" | b"host_focus=standby\n"), "Host not ready");
+    }
+}
+
+fn capture(marker: &Path, desktop: &mut Desktop, service: &mut Process, host: &mut Process, standby: bool, reuse: bool) -> Result<Option<Vec<u8>>> {
+    let warm = marker.is_file();
     // 新前缀的客户端初始化可能晚于 TSF 焦点就绪，首次成功采音后才省去等待。
     listening(if warm { 0 } else { 1500 })?;
     desktop.focus()?;
@@ -153,25 +197,34 @@ pub(super) fn run(prefix: &Path, app: &Path, wine: &Path, mut desktop: Desktop) 
         listening(350)?;
     }
     ensure!(!recording()?, "Recorder busy");
+    if standby {
+        if !await_start(reuse, || {
+            desktop.server.alive()?;
+            host.alive()?;
+            service.alive()
+        })? {
+            return Ok(None);
+        }
+        ensure!(!recording()?, "Recorder busy");
+    }
     let code = desktop.right_alt()?;
     desktop.server.alive()?;
     host.alive()?;
     service.alive()?;
     listening(0)?;
     desktop.key(code, true)?;
-    let result = listen(&marker, warm, || {
+    let result = listen(marker, warm, || {
         desktop.server.alive()?;
         service.alive()?;
         host.alive()
     });
     desktop.key(code, false)?;
     result?;
-    let reply = finish(host, || {
+    let reply = finish(host, reuse, || {
         desktop.server.alive()?;
         service.alive()
     })?;
-    std::io::stdout().write_all(&reply)?;
-    Ok(())
+    Ok(Some(reply))
 }
 
 #[cfg(test)]

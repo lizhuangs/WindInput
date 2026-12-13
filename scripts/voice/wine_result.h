@@ -11,7 +11,7 @@ public:
         return !IsClipboardFormatAvailable(CF_UNICODETEXT);
     }
 
-    // 松键后只允许本次全新桌面里的第一份纯文本结果。启动时已有内容则拒绝。
+    // 每轮只接受按下后发生变化、松开后可读的第一份纯文本。已有内容则拒绝启动。
     bool poll(HWND window) {
         if (GetAsyncKeyState(VK_RMENU) & 0x8000) {
             pressed_ = true;

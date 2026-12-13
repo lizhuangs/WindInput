@@ -68,10 +68,14 @@ int run_document(ITfThreadMgr* manager, TfClientId client, HWND window, bool cap
     constexpr UINT_PTR timer = 1;
 #ifdef WIND_VOICE_PROBE
     WineProbe output;
+    constexpr bool reuse = false;
 #else
     WineResult output;
+    wchar_t flag[2]{};
+    const bool reuse = capture && GetEnvironmentVariableW(L"WIND_VOICE_REUSE", flag, 2) == 1
+        && flag[0] == L'1';
 #endif
-    const auto deadline = GetTickCount64() + (capture ? 100000 : 30000);
+    auto deadline = GetTickCount64() + (capture ? 100000 : 30000);
     if (SetTimer(window, timer, capture ? 30 : 250, nullptr)) {
         MSG msg{};
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -83,6 +87,17 @@ int run_document(ITfThreadMgr* manager, TfClientId client, HWND window, bool cap
                     break;
                 }
                 if (capture && ready && output.poll(window)) {
+                    if (reuse) {
+                        if (!OpenClipboard(window)) break;
+                        const bool cleared = EmptyClipboard() != FALSE;
+                        CloseClipboard();
+                        if (!cleared) break;
+                        output = {};
+                        ready = false;
+                        std::putchar('\n');
+                        std::fflush(stdout);
+                        continue;
+                    }
                     result = 0;
                     break;
                 }
@@ -107,7 +122,8 @@ int run_document(ITfThreadMgr* manager, TfClientId client, HWND window, bool cap
                     if (capture && !output.begin()) break;
                     ready = true;
                     result = capture ? 7 : 0;
-                    std::puts("host_focus=ready");
+                    if (reuse) deadline = GetTickCount64() + 160000;
+                    std::puts(reuse ? "host_focus=standby" : "host_focus=ready");
                     std::fflush(stdout);
                 }
                 continue;

@@ -4,6 +4,7 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <unistd.h>
 
 #include <fcitx-utils/capabilityflags.h>
@@ -83,6 +84,57 @@ void WindEngine::reloadConfig()
         cancelVoice();
         voiceHelper_ = std::move(path);
     }
+    // 仅在加载配置时检查。旧版同名包装脚本可能忽略参数，后台执行会误启动听写。
+    char magic[4];
+    std::error_code ec;
+    voiceBridgeBinary_ = !external && program.filename() == "wind_input_voice_bridge"
+        && std::filesystem::is_regular_file(voiceHelper_, ec)
+        && std::ifstream(voiceHelper_, std::ios::binary).read(magic, sizeof(magic))
+        && std::string_view(magic, sizeof(magic)) == "\177ELF";
+    refreshVoiceStandby();
+}
+
+void WindEngine::refreshVoiceStandby()
+{
+    auto path = voiceBridgeBinary_ && mode_.voiceShortcut() && !useNativeService()
+        ? voiceHelper_ : std::string{};
+    if (path == standbyPath_) {
+        return;
+    }
+    standbyPath_ = std::move(path);
+    // 工作线程独占句柄到 join，取消后由 finishVoice 收尾。
+    if (voiceWorker_.joinable()) {
+        cancelVoice();
+        return;
+    }
+    voiceStandby_.reset();
+    if (!standbyPath_.empty()) {
+        voiceStandby_ = prepareVoice(standbyPath_);
+    }
+    watchVoiceStandby();
+}
+
+void WindEngine::watchVoiceStandby()
+{
+    standbyTimer_.reset();
+    if (!voiceStandby_) {
+        return;
+    }
+    const auto now = fcitx::now(CLOCK_MONOTONIC);
+    standbyTimer_ = instance_->eventLoop().addTimeEvent(
+        CLOCK_MONOTONIC, now + 1000000, 0,
+        // 桥接从就绪起空闲 60 秒自行退出，额外留出初始化和清理时间。
+        [this, until = now + 70000000](fcitx::EventSourceTime* timer, uint64_t) {
+            const auto current = fcitx::now(CLOCK_MONOTONIC);
+            if (current >= until || !voiceRunning(voiceStandby_)) {
+                voiceStandby_.reset();
+                timer->setEnabled(false);
+            } else {
+                timer->setTime(current + 1000000);
+                timer->setOneShot();
+            }
+            return true;
+        });
 }
 
 bool WindEngine::useNativeService() const
@@ -149,6 +201,10 @@ bool WindEngine::voiceTargetValid()
 void WindEngine::finishVoice(std::string text)
 {
     voiceWorker_.join();
+    if (voiceRequest_ == VoiceRequest::Cancel || standbyPath_.empty()) {
+        voiceStandby_.reset();
+    }
+    watchVoiceStandby();
     if (voiceRequest_ != VoiceRequest::Cancel && voiceTargetValid() && text.empty()) {
         voiceError("未收到听写结果，请检查麦克风、网络及豆包语音授权");
         return;
@@ -180,8 +236,10 @@ bool WindEngine::startVoice(fcitx::InputContext* ic)
     }
     voicePosition_ = position(ic);
     voiceRequest_ = VoiceRequest::Listen;
+    standbyTimer_.reset();
+    auto* standby = standbyPath_.empty() ? nullptr : &voiceStandby_;
     try {
-        voiceWorker_ = std::thread([this, mode, file, helper = native ? servicePath() : voiceHelper_]() {
+        voiceWorker_ = std::thread([this, mode, file, standby, helper = native ? servicePath() : voiceHelper_]() {
             VoiceTimeouts timeouts;
             if (mode == VoiceMode::Native) {
                 timeouts.finishing = std::chrono::seconds(40);
@@ -207,12 +265,13 @@ bool WindEngine::startVoice(fcitx::InputContext* ic)
                     }
                     setVoicePreview(preview);
                 });
-            });
+            }, standby);
             dispatcher_.schedule([this, text = std::move(text)]() mutable {
                 finishVoice(std::move(text));
             });
         });
     } catch (const std::system_error&) {
+        voiceStandby_.reset();
         cancelVoice();
         return false;
     }

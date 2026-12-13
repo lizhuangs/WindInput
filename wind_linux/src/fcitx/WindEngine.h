@@ -175,6 +175,8 @@ private:
     bool voiceKey(fcitx::KeyEvent& event, int code);
     bool useNativeService() const;
     bool voiceHoldEnabled() const;
+    void refreshVoiceStandby();
+    void watchVoiceStandby();
     void cancelVoice();
     void setVoicePreview(const std::string& text);
     void voiceStatus(const char* message);
@@ -207,6 +209,10 @@ private:
     fcitx::TrackableObjectReference<fcitx::InputContext> currentIC_;
     fcitx::EventDispatcher dispatcher_;
     std::string voiceHelper_;
+    bool voiceBridgeBinary_ = false;
+    std::string standbyPath_;
+    VoiceStandby voiceStandby_;
+    std::unique_ptr<fcitx::EventSourceTime> standbyTimer_;
     std::unique_ptr<fcitx::EventSourceTime> altVoiceTimer_;
     bool altVoicePending_ = false;
     bool altVoiceActive_ = false;

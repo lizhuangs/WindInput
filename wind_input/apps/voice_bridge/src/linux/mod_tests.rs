@@ -77,6 +77,24 @@ fn fixture(path: &std::path::Path, script: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
+// 待机必须等显式启动，停止、断开和拼接的帧都不能触发录音。
+#[test]
+fn standby_requires_start() {
+    if env::var_os("WIND_STANDBY_TEST").is_some() {
+        assert!(process::start(200).unwrap());
+        return;
+    }
+    for bytes in [b"".as_slice(), b"stop\n", b"start", b"start\nstop\n", b"start\n"] {
+        let mut cmd = process::quiet(env::current_exe().unwrap());
+        cmd.args(["--exact", "linux::tests::standby_requires_start"])
+            .env("WIND_STANDBY_TEST", "1")
+            .stdin(Stdio::piped());
+        let mut child = process::Process::spawn(&mut cmd).unwrap();
+        child.0.stdin.take().unwrap().write_all(bytes).unwrap();
+        assert_eq!(child.wait(Instant::now() + Duration::from_secs(2)).unwrap().success(), bytes == b"start\n");
+    }
+}
+
 // 使用真实私有 Xvfb，模拟 Wine、麦克风状态和宿主输出，不访问用户桌面和音源。
 #[test]
 #[ignore = "requires Xvfb and xauth"]
@@ -84,11 +102,11 @@ fn private_desktop() {
     if let Some(root) = env::var_os("WIND_BRIDGE_FIXTURE") {
         let dir = PathBuf::from(root);
         let desktop = display::Desktop::start().unwrap();
-        let result = capture::run(&dir, &dir, &dir.join("wine"), desktop);
+        let result = capture::run(&dir, &dir, &dir.join("wine"), desktop, env::var("ACTION").unwrap() == "reuse");
         assert_eq!(result.is_ok(), env::var("ACTION").unwrap() == "stop");
         return;
     }
-    for action in ["stop", "cancel", "early", "bad", "late", "timeout"] {
+    for action in ["reuse", "stop", "cancel", "early", "bad", "late", "timeout"] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let warm = !matches!(action, "stop" | "early");
@@ -106,6 +124,16 @@ ImeService.exe)
     exec sleep 30;;
 C:/wine_host.exe)
     if [ ! -e host ]; then touch host; exit 3; fi
+    if [ "$ACTION" = reuse ]; then
+        test "$WIND_VOICE_REUSE" = 1
+        for round in 1 2 3; do
+            printf 'host_focus=standby\r\n'
+            while [ ! -e send ]; do sleep 0.02; done
+            rm send start focused
+            printf 'final offline%s\r\n' "$round"
+        done
+        exit 0
+    fi
     printf 'host_focus=ready\r\n'
     while [ ! -e send ]; do sleep 0.02; done
     printf 'final offline'
@@ -117,6 +145,7 @@ esac"#,
             &root.join("pactl"),
             r#"
 cd "$WIND_BRIDGE_FIXTURE"
+if [ "$ACTION" = reuse ] && [ ! -e start ]; then echo '[]'; exit; fi
 if [ ! -e host ] || [ -e idle ] || [ "$ACTION" = timeout ]; then echo '[]'; exit; fi
 if [ ! -e focused ]; then touch focused; echo '[]'; exit; fi
 if [ -e send ]; then
@@ -137,12 +166,35 @@ echo '[{"properties":{"application.name":"ImeService.exe"},"corked":false}]'"#,
             env::join_paths([root, std::path::Path::new("/usr/bin")]).unwrap(),
         )
         .env("WIND_BRIDGE_FIXTURE", root)
+        .env_remove("WIND_VOICE_SESSION_HOST")
         .env("ACTION", action)
         .stdin(Stdio::piped());
         let mut child = process::Process::piped(&mut cmd).unwrap();
         let started = Instant::now();
         let until = started + Duration::from_secs(15);
         let mut input = child.0.stdin.take().unwrap();
+        if action == "reuse" {
+            // 同一宿主连续返回不同结果，第三轮待机取消不应产生文本。
+            for round in 1..=3 {
+                loop {
+                    let line = child.read(until, 256, true, false).unwrap();
+                    if line == b"armed\n" { break; }
+                    assert!(round == 1 && !line.is_empty() && line != b"ready\n");
+                }
+                if round == 3 {break;}
+                File::create(root.join("start")).unwrap();
+                input.write_all(b"start\n").unwrap();
+                assert_eq!(child.read(until, 256, true, false).unwrap(), b"ready\n");
+                input.write_all(b"stop\n").unwrap();
+                File::create(root.join("send")).unwrap();
+                assert_eq!(child.read(until, 256, true, false).unwrap(), format!("final offline{round}\n").as_bytes());
+            }
+            input.write_all(b"cancel\n").unwrap();
+            let tail = child.read(until, 4096, false, false).unwrap();
+            assert!(!String::from_utf8(tail).unwrap().contains("final "));
+            assert!(child.wait(until).unwrap().success());
+            continue;
+        }
         if action == "timeout" {
             // 快速启动超时后只撤销标记，不通知前端已就绪。
             let out = child.read(until, 4096, false, false).unwrap();

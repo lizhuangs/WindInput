@@ -504,6 +504,7 @@ WindEngine::WindEngine(fcitx::Instance* instance) : instance_(instance)
                     releaseHeldKeys("push_lost");
                     mode_.clearVoiceShortcut();
                     cancelVoice();
+                    refreshVoiceStandby();
                 });
             }
         });
@@ -897,6 +898,7 @@ void WindEngine::noteMode(const Frame& frame)
     }
     if (previous != mode_.voiceShortcut() || native != mode_.nativeVoice()) {
         cancelVoice();
+        refreshVoiceStandby();
     }
 }
 

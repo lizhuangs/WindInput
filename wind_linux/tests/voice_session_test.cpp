@@ -4,11 +4,54 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <poll.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
 
 using namespace windlinux;
 using namespace std::chrono_literals;
+
+static int standbyMock(const std::string& mode)
+{
+    if (mode == "legacy") {
+        return 2;
+    }
+    if (mode == "not-armed") {
+        std::cout << "ready\n";
+        return 0;
+    }
+    std::cout << "arm" << std::flush;
+    pollfd input{STDIN_FILENO, POLLIN, 0};
+    if (poll(&input, 1, 20) != 0) {
+        return 2;
+    }
+    std::cout << "ed\n" << std::flush;
+    std::string command;
+    for (int round = 1; std::getline(std::cin, command) && command == "start"; ++round) {
+        if (mode == "exit-after-start") {
+            return 3;
+        }
+        std::cout << "ready\n" << std::flush;
+        if (!std::getline(std::cin, command) || command != "stop") {
+            return 2;
+        }
+        if (mode == "no-lf") {
+            std::cout << "final 错误";
+            return 0;
+        }
+        if (mode == "extra") {
+            std::cout << "final 错误\nfinal 重复\n";
+            return 0;
+        }
+        if (mode == "bad-text") {
+            std::cout << "final 错\t误\n";
+            return 0;
+        }
+        std::cout << "final 清风" << round << "\narmed\n" << std::flush;
+    }
+    return 0;
+}
 
 static int mock(const std::string& mode)
 {
@@ -78,6 +121,9 @@ static int mock(const std::string& mode)
 int main(int argc, char** argv)
 {
     if (auto* mode = std::getenv("WIND_VOICE_TEST_CHILD")) {
+        if (argc == 2 && std::string(argv[1]) == "--standby") {
+            return standbyMock(mode);
+        }
         if (std::string(mode) == "native") {
             if (argc != 2 || std::string(argv[1]) != "--voice-native") {
                 return 3;
@@ -142,5 +188,33 @@ int main(int argc, char** argv)
     request = VoiceRequest::Listen;
     CHECK(runVoice("relative", request, [] {}).empty());
     CHECK(runVoice("/nonexistent/wind-voice", request, [] {}).empty());
+
+    testharness::g_case = "待命必须收到完整 armed 才启动，连续两轮复用同一进程，取消后回收";
+    setenv("WIND_VOICE_TEST_CHILD", "warm", 1);
+    auto standby = prepareVoice("/proc/self/exe");
+    CHECK(voiceRunning(standby));
+    auto dictate = [&](VoiceRequest action = VoiceRequest::Stop) {
+        request = VoiceRequest::Listen;
+        return runVoice("/proc/self/exe", request, [&] { request = action; },
+                        {300ms, 100ms, 200ms}, VoiceMode::Bridge, {}, {}, &standby);
+    };
+    CHECK(dictate() == "清风1");
+    CHECK(dictate() == "清风2");
+    CHECK(dictate(VoiceRequest::Cancel).empty());
+    CHECK(!standby);
+    CHECK(dictate() == "清风1");
+    standby.reset();
+    CHECK(waitpid(-1, nullptr, WNOHANG) == -1 && errno == ECHILD);
+
+    testharness::g_case = "仅旧版无输出退出可回退，发出 start 后失败绝不重录";
+    setenv("WIND_VOICE_TEST_CHILD", "legacy", 1);
+    CHECK(dictate() == "清风🌿");
+    CHECK(!standby);
+    for (auto mode : {"not-armed", "exit-after-start", "no-lf", "extra", "bad-text"}) {
+        setenv("WIND_VOICE_TEST_CHILD", mode, 1);
+        CHECK(dictate().empty());
+        CHECK(!standby);
+    }
+    CHECK(waitpid(-1, nullptr, WNOHANG) == -1 && errno == ECHILD);
     return testharness::g_failures == 0 ? 0 : 1;
 }

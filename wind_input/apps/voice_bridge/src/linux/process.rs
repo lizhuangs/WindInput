@@ -26,15 +26,23 @@ fn readable(fd: &impl AsRawFd, timeout: Duration) -> io::Result<bool> {
     Ok(n != 0)
 }
 
-pub(super) fn stop(timeout_ms: u64) -> Result<bool> {
+fn control(timeout_ms: u64, expected: &[u8]) -> Result<bool> {
     let mut input = io::stdin();
     if !readable(&input, Duration::from_millis(timeout_ms))? {
         return Ok(false);
     }
     let mut data = [0; 64];
     let n = input.read(&mut data)?;
-    ensure!(&data[..n] == b"stop\n", "Cancelled");
+    ensure!(&data[..n] == expected, "Cancelled");
     Ok(true)
+}
+
+pub(super) fn stop(timeout_ms: u64) -> Result<bool> {
+    control(timeout_ms, b"stop\n")
+}
+
+pub(super) fn start(timeout_ms: u64) -> Result<bool> {
+    control(timeout_ms, b"start\n")
 }
 
 pub(super) fn listening(timeout_ms: u64) -> Result<()> {

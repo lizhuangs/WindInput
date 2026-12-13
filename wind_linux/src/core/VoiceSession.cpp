@@ -13,27 +13,40 @@
 #include <vector>
 
 namespace windlinux {
-namespace {
-
 using Clock = std::chrono::steady_clock;
 constexpr size_t maxBytes = 65536;
 
-class Helper {
+class VoiceHelper {
 public:
-    ~Helper()
+    ~VoiceHelper()
     {
         if (fd >= 0) {
             close(fd);
         }
-        if (pid > 0) {
+        if (running()) {
             kill(pid, SIGKILL);
             while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {
             }
         }
     }
 
-    bool launch(const std::string& path, VoiceMode mode, const std::string& sessionFile)
+    bool running()
     {
+        if (pid > 0) {
+            auto ret = waitpid(pid, nullptr, WNOHANG);
+            if (ret > 0 || (ret < 0 && errno == ECHILD)) {
+                pid = -1;
+            }
+        }
+        return pid > 0;
+    }
+
+    bool launch(const std::string& path, VoiceMode mode, const std::string& sessionFile,
+                bool standby = false)
+    {
+        if (path.empty() || path.front() != '/' || path.find('\0') != std::string::npos) {
+            return false;
+        }
         // 预览协议只向本次社区子进程声明，不能被桌面环境误开启。
         std::vector<char*> env;
         std::string entry;
@@ -70,8 +83,9 @@ public:
             return false;
         }
         char native[] = "--voice-native";
+        char warm[] = "--standby";
         char* args[] = {const_cast<char*>(path.c_str()),
-                        mode == VoiceMode::Native ? native : nullptr, nullptr};
+                        mode == VoiceMode::Native ? native : standby ? warm : nullptr, nullptr};
         pid_t id = -1;
         posix_spawnattr_t attr;
         if (posix_spawnattr_init(&attr) != 0) {
@@ -119,27 +133,50 @@ public:
     }
 
     int fd = -1;
+    // 下一轮 armed 可能与上一轮 final 合并到同一次读取。
+    std::string pending;
 
 private:
     pid_t pid = -1;
 };
 
-} // namespace
+VoiceStandby prepareVoice(const std::string& helper)
+{
+    auto child = std::make_shared<VoiceHelper>();
+    return child->launch(helper, VoiceMode::Bridge, {}, true) ? child : nullptr;
+}
+
+bool voiceRunning(const VoiceStandby& standby)
+{
+    return standby && standby->running();
+}
 
 std::string runVoice(const std::string& helper, const std::atomic<VoiceRequest>& request,
                      const std::function<void()>& ready, VoiceTimeouts timeouts, VoiceMode mode,
-                     const std::string& sessionFile, const std::function<void(std::string)>& preview)
+                     const std::string& sessionFile, const std::function<void(std::string)>& preview,
+                     VoiceStandby* standby)
 {
-    Helper child;
-    if (helper.empty() || helper.front() != '/' || helper.find('\0') != std::string::npos
-        || request.load() != VoiceRequest::Listen || !child.launch(helper, mode, sessionFile)) {
+    VoiceStandby warm;
+    if (standby && mode == VoiceMode::Bridge) {
+        warm = std::move(*standby);
+    }
+    if (request.load() != VoiceRequest::Listen) {
         return {};
     }
-    enum class State { Starting, Listening, Finishing };
-    State state = State::Starting;
+    if (standby && mode == VoiceMode::Bridge && !voiceRunning(warm)) {
+        warm = prepareVoice(helper);
+    }
+    VoiceHelper single;
+    if (!warm && !single.launch(helper, mode, sessionFile)) {
+        return {};
+    }
+    auto& child = warm ? *warm : single;
+    enum class State { Arming, Starting, Listening, Finishing };
+    State state = warm ? State::Arming : State::Starting;
     auto deadline = Clock::now() + timeouts.startup;
+    constexpr std::string_view armed = "armed\n";
     std::string reply;
-    // ready 和 partial 以换行分帧，final 只允许在停止后出现且必须以 EOF 结束。
+    // 单次宿主的 final 必须以 EOF 结束，待命协议用 LF 结束每轮。
     auto consume = [&](unsigned char c) {
         if (c == '\n') {
             if (state == State::Starting && reply == "ready") {
@@ -174,8 +211,16 @@ std::string runVoice(const std::string& helper, const std::atomic<VoiceRequest>&
     };
     while (Clock::now() < deadline) {
         auto action = request.load();
-        if (action == VoiceRequest::Cancel || (state == State::Starting && action == VoiceRequest::Stop)) {
+        if (action == VoiceRequest::Cancel
+            || ((state == State::Arming || state == State::Starting) && action == VoiceRequest::Stop)) {
             break;
+        }
+        if (state == State::Arming && child.pending == armed) {
+            if (send(child.fd, "start\n", 6, MSG_NOSIGNAL | MSG_DONTWAIT) != 6) {
+                break;
+            }
+            child.pending.clear();
+            state = State::Starting;
         }
         if (action == VoiceRequest::Stop && state == State::Listening) {
             if (send(child.fd, "stop\n", 5, MSG_NOSIGNAL | MSG_DONTWAIT) != 5) {
@@ -197,13 +242,39 @@ std::string runVoice(const std::string& helper, const std::atomic<VoiceRequest>&
         if (len < 0 && (errno == EINTR || errno == EAGAIN)) {
             continue;
         }
-        if (len == 0 && state == State::Finishing && reply.size() > 6
+        if (state == State::Arming) {
+            // 旧版拒绝 --standby 后直接退出。仅在未发 start 且未收到任何帧时回退。
+            if (len == 0 && child.pending.empty()) {
+                warm.reset();
+                return runVoice(helper, request, ready, timeouts, mode, sessionFile, preview);
+            }
+            if (len <= 0 || armed.find(child.pending.append(bytes, len)) != 0) {
+                break;
+            }
+            continue;
+        }
+        if (!warm && len == 0 && state == State::Finishing && reply.size() > 6
             && reply.compare(0, 6, "final ") == 0 && child.successful(deadline, &request)
             && request.load() == VoiceRequest::Stop) {
             return reply.substr(6);
         }
-        if (len <= 0 || !std::all_of(bytes, bytes + len, consume)) {
+        if (len <= 0) {
             break;
+        }
+        auto end = bytes + len;
+        auto frame = warm && state == State::Finishing ? std::find(bytes, end, '\n') : end;
+        if (!std::all_of(bytes, frame, consume)) {
+            break;
+        }
+        if (frame != end) {
+            child.pending.assign(frame + 1, end);
+            if (reply.size() <= 6 || reply.compare(0, 6, "final ") != 0
+                || armed.find(child.pending) != 0
+                || request.load() != VoiceRequest::Stop) {
+                break;
+            }
+            *standby = std::move(warm);
+            return reply.substr(6);
         }
     }
     send(child.fd, "cancel\n", 7, MSG_NOSIGNAL | MSG_DONTWAIT);

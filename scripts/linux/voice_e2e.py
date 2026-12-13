@@ -209,7 +209,11 @@ async def run():
     await select_backend("桥接模式")
     await key(0xFFEA, 108, 8, True, 0)
     async with asyncio.timeout(3):
-        while not (work / "external-cancelled").exists():
+        # 收到取消时宿主仍在运行，等插件回收该进程后再模拟下一次长按。
+        cancelled = work / "external-cancelled"
+        while not cancelled.exists() or not cancelled.stat().st_size:
+            await asyncio.sleep(0.05)
+        while Path(f"/proc/{int(cancelled.read_text())}").exists():
             await asyncio.sleep(0.05)
     assert not context.commits
     await hold_alt("清风语音")
@@ -260,7 +264,8 @@ if __name__ == "__main__":
             else:
                 sys.stdout.write("final 外部听写" if external else "final 清风原生")
         elif command == "cancel\n":
-            (Path(os.environ["W"]) / ("external-cancelled" if external else "native-cancelled")).touch()
+            marker = Path(os.environ["W"]) / ("external-cancelled" if external else "native-cancelled")
+            marker.write_text(str(os.getpid()))
     elif sys.argv[1:] == ["--fixture"]:
         work = Path(os.environ["W"])
         if (work / "starting").exists():

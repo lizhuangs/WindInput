@@ -56,13 +56,15 @@ pub(super) fn run() -> Result<()> {
         args.remove(0);
     }
     let installer = args.first().is_some_and(|arg| arg == "--prepare-installer");
+    let standby = matches!(args.as_slice(), [flag] if flag == "--standby");
     let prepare = match args.as_slice() {
         [] => None,
+        [_] if standby => None,
         [flag, app, host] if flag == "--prepare" || installer => {
             Some((PathBuf::from(app), PathBuf::from(host)))
         }
         _ => bail!(
-            "Usage: wind_input_voice_bridge [--prepare APP HOST | --prepare-installer EXE HOST]"
+            "Usage: wind_input_voice_bridge [--standby | --prepare APP HOST | --prepare-installer EXE HOST]"
         ),
     };
     if !worker {
@@ -120,7 +122,7 @@ pub(super) fn run() -> Result<()> {
     let app = prefix.join(prefix::APP);
     prefix::check_build(&app)?;
     process::listening(0)?;
-    capture::run(&prefix, &app, &wine, display::Desktop::start()?)
+    capture::run(&prefix, &app, &wine, display::Desktop::start()?, standby)
 }
 
 #[cfg(test)]
