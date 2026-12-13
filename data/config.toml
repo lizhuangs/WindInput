@@ -1177,6 +1177,7 @@ take_screenshot = "ctrl+shift+f11"
 # 启用清风的语音输入快捷键。识别时会联网发送语音。
 voice_enabled = false
 # bridge 使用豆包输入法。native 直接使用豆包输入法语音协议，需要已授权的设备会话。
+# 云端模式尚未开放，不能将 cloud 设为当前模式。
 voice_mode = "bridge"
 # 听写快捷键。关闭时保留组合键，设为 "none" 或空串可取消绑定。
 voice_input = "ctrl+shift+f8"

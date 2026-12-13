@@ -14,10 +14,16 @@ fn voice_input_only_claims_an_enabled_free_shortcut() {
     };
     assert_eq!(binding(&cfg), None);
     cfg.keys.voice_enabled = true;
+    for mode in ["cloud", "unknown"] {
+        cfg.keys.voice_mode = mode.into();
+        assert_eq!(binding(&cfg), None);
+    }
+    cfg.keys.voice_mode = "native".into();
     assert_eq!(
         binding(&cfg),
         Some(parse_hotkey("ctrl+shift+f8").unwrap() | HOTKEY_POLICY_GLOBAL)
     );
+    cfg.keys.voice_mode = "bridge".into();
     cfg.keys.voice_input = "Alt+Ctrl+V".into();
     assert_eq!(
         binding(&cfg),
