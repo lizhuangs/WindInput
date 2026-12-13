@@ -294,7 +294,10 @@ fn merges_confirmed_segments_across_replies() {
         reply("Result", &json!({"results":[confirmed("Input"),confirmed("Input"),{"text":"临时","is_interim":true}]}).to_string()),
         reply("SessionFinished", &json!({"results":[confirmed("。")]}).to_string()),
     ]);
-    assert_eq!(exchange(&mut socket, &fixture(), Some(&[0; 640]), "test"), Ok("你好，Wind Input。".into()));
+    assert_eq!(
+        exchange(&mut socket, &fixture(), Some(&[0; 640]), "test"),
+        Ok("你好，Wind Input。".into())
+    );
 }
 
 #[test]
@@ -328,7 +331,10 @@ fn validates_entire_transcript() {
         vec![row(&"a".repeat(65535)), row("x")],
     ] {
         let payload = json!({"results":rows});
-        assert_eq!(Transcript::default().update(&payload.to_string()), Err(INVALID));
+        assert_eq!(
+            Transcript::default().update(&payload.to_string()),
+            Err(INVALID)
+        );
     }
 }
 
@@ -338,7 +344,9 @@ fn nonstream_result_supersedes_segments() {
     let mut transcript = Transcript::default();
     let segment = r#"{"results":[{"text":"初稿","is_interim":false,"is_vad_finished":true}]}"#;
     transcript.update(segment).unwrap();
-    transcript.update(r#"{"results":[{"text":"复核稿","extra":{"nonstream_result":true}}]}"#).unwrap();
+    transcript
+        .update(r#"{"results":[{"text":"复核稿","extra":{"nonstream_result":true}}]}"#)
+        .unwrap();
     transcript.update(segment).unwrap();
     assert_eq!(transcript.text, "复核稿");
 }
@@ -347,7 +355,10 @@ fn nonstream_result_supersedes_segments() {
 fn rejects_unsafe_text_and_mixed_interim_flags() {
     for text in ["", " ", "x\n", "\t", "\x7f", &"x".repeat(65537)] {
         let payload = json!({"results":[{"text":text,"extra":{"nonstream_result":true}}]});
-        assert_eq!(Transcript::default().update(&payload.to_string()), Err(INVALID));
+        assert_eq!(
+            Transcript::default().update(&payload.to_string()),
+            Err(INVALID)
+        );
     }
     let mixed =
         r#"{"results":[{"text":"a","is_interim":false},{"text":"b","is_vad_finished":true}]}"#;

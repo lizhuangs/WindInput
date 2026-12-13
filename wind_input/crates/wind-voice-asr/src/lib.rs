@@ -288,7 +288,9 @@ impl Transcript {
         };
         for row in rows {
             let reviewed = row["extra"]["nonstream_result"] == true;
-            if !reviewed && (self.reviewed || row["is_interim"] != false || row["is_vad_finished"] != true) {
+            if !reviewed
+                && (self.reviewed || row["is_interim"] != false || row["is_vad_finished"] != true)
+            {
                 continue;
             }
             let text = row["text"].as_str().ok_or(INVALID)?;
@@ -397,7 +399,9 @@ fn exchange<S: Read + Write>(
         let reply = receive(socket, id)?;
         transcript.update(&reply.payload)?;
         if reply.kind == "SessionFinished" {
-            return (!transcript.text.is_empty()).then_some(transcript.text).ok_or(INVALID);
+            return (!transcript.text.is_empty())
+                .then_some(transcript.text)
+                .ok_or(INVALID);
         }
     }
     Err(INVALID)
