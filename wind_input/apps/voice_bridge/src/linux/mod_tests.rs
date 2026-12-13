@@ -147,13 +147,22 @@ echo '[{"properties":{"application.name":"ImeService.exe"},"corked":false}]'"#,
             // 快速启动超时后只撤销标记，不通知前端已就绪。
             let out = child.read(until, 4096, false, false).unwrap();
             assert!(child.wait(until).unwrap().success());
-            assert!(!String::from_utf8(out).unwrap().lines().any(|line| line == "ready"));
+            assert!(
+                !String::from_utf8(out)
+                    .unwrap()
+                    .lines()
+                    .any(|line| line == "ready")
+            );
             assert!(!marker.exists());
             continue;
         }
         if action != "early" {
             // 模拟服务与宿主各重试一次，给进程调度留余量，防止焦点就绪后再次长等。
-            let ready_by = if warm { started + Duration::from_secs(3) } else { until };
+            let ready_by = if warm {
+                started + Duration::from_secs(3)
+            } else {
+                until
+            };
             loop {
                 let line = child.read(ready_by, 256, true, false).unwrap();
                 assert!(!line.is_empty(), "Missing ready for {action}");
