@@ -11,7 +11,10 @@ const INSTALLER_SHA256: &str = "8307995a62d957f4231e0982438e90d371d0874d6b6988fe
 fn verify_digest(path: &Path, digest: &str) -> Result<()> {
     let mut hash = Sha256::new();
     std::io::copy(&mut File::open(path)?, &mut hash)?;
-    ensure!(format!("{:x}", hash.finalize()) == digest, "Unsupported build");
+    ensure!(
+        format!("{:x}", hash.finalize()) == digest,
+        "Unsupported build"
+    );
     Ok(())
 }
 
@@ -69,8 +72,12 @@ fn copy_tree(src: &Path, dest: &Path) -> Result<()> {
 fn registration_failed(code: Option<i32>, log: &[u8]) -> bool {
     let text = String::from_utf8_lossy(log);
     code == Some(4)
-        && text.lines().any(|line| line.ends_with("Installation process succeeded."))
-        && text.lines().any(|line| line.ends_with("step=register_new_tsf result=fail reason=helper_exit_1"))
+        && text
+            .lines()
+            .any(|line| line.ends_with("Installation process succeeded."))
+        && text
+            .lines()
+            .any(|line| line.ends_with("step=register_new_tsf result=fail reason=helper_exit_1"))
 }
 
 fn unpack(installer: &Path, wine: &Path, server: &Path) -> Result<tempfile::TempDir> {
@@ -82,26 +89,45 @@ fn unpack(installer: &Path, wine: &Path, server: &Path) -> Result<tempfile::Temp
     let desktop = Desktop::start()?;
     let command = |exe: &Path| {
         let mut cmd = desktop.command(exe);
-        cmd.env("WINEPREFIX", stage.path()).current_dir(stage.path());
+        cmd.env("WINEPREFIX", stage.path())
+            .current_dir(stage.path());
         cmd
     };
     Process::checked(command(wine).args(["wineboot", "-u"]), 90)?;
     fs::rename(setup, stage.path().join("drive_c/setup.exe"))?;
-    let status = Process::status(command(wine).args([
-        "C:/setup.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-",
-        "/DIR=C:/DoubaoIME", "/LOG=C:/setup.log",
-    ]), 240)?;
+    let status = Process::status(
+        command(wine).args([
+            "C:/setup.exe",
+            "/VERYSILENT",
+            "/SUPPRESSMSGBOXES",
+            "/NORESTART",
+            "/SP-",
+            "/DIR=C:/DoubaoIME",
+            "/LOG=C:/setup.log",
+        ]),
+        240,
+    )?;
     if !status.success() {
         let log = fs::read(stage.path().join("drive_c/setup.log"))?;
         ensure!(registration_failed(status.code(), &log), "Installer failed");
     }
     Process::checked(command(server).arg("-w"), 30)?;
     let app = stage.path().join(APP);
-    ensure!(app.join("Assets").is_dir() && app.join("files/data").is_dir(), "Incomplete installation");
+    ensure!(
+        app.join("Assets").is_dir() && app.join("files/data").is_dir(),
+        "Incomplete installation"
+    );
     Ok(stage)
 }
 
-pub(super) fn prepare(prefix: &Path, app: &Path, host: &Path, wine: &Path, server: &Path, installer: bool) -> Result<()> {
+pub(super) fn prepare(
+    prefix: &Path,
+    app: &Path,
+    host: &Path,
+    wine: &Path,
+    server: &Path,
+    installer: bool,
+) -> Result<()> {
     ensure!(
         !prefix.try_exists()? && host.is_file(),
         "Expected a new prefix and a host executable"

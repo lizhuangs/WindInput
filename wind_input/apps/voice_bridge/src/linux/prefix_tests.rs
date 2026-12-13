@@ -8,9 +8,18 @@ fn only_allows_known_registration_failure() {
     assert!(registration_failed(Some(4), log));
     assert!(!registration_failed(Some(1), log));
     assert!(!registration_failed(None, log));
-    assert!(!registration_failed(Some(4), b"Installation process succeeded.\nstep=register_new_tsf result=fail reason=helper_exit_10"));
-    assert!(!registration_failed(Some(4), b"Installation process succeeded."));
-    assert!(!registration_failed(Some(4), b"step=register_new_tsf result=fail reason=helper_exit_1"));
+    assert!(!registration_failed(
+        Some(4),
+        b"Installation process succeeded.\nstep=register_new_tsf result=fail reason=helper_exit_10"
+    ));
+    assert!(!registration_failed(
+        Some(4),
+        b"Installation process succeeded."
+    ));
+    assert!(!registration_failed(
+        Some(4),
+        b"step=register_new_tsf result=fail reason=helper_exit_1"
+    ));
 }
 
 // 安装器只能执行已验证的副本，不能按扩展名信任任意程序。

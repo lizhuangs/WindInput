@@ -16,10 +16,14 @@ fn wine_pair(paths: &[PathBuf]) -> Result<(PathBuf, PathBuf)> {
     for dir in paths.iter().filter(|p| p.is_absolute()) {
         let find = |names: [&str; 2]| {
             names.into_iter().map(|name| dir.join(name)).find(|path| {
-                path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                path.metadata()
+                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
             })
         };
-        if let (Some(wine), Some(server)) = (find(["wine64", "wine"]), find(["wineserver", "wineserver64"])) {
+        if let (Some(wine), Some(server)) = (
+            find(["wine64", "wine"]),
+            find(["wineserver", "wineserver64"]),
+        ) {
             return Ok((wine, server));
         }
     }
@@ -57,7 +61,9 @@ pub(super) fn run() -> Result<()> {
         [flag, app, host] if flag == "--prepare" || installer => {
             Some((PathBuf::from(app), PathBuf::from(host)))
         }
-        _ => bail!("Usage: wind_input_voice_bridge [--prepare APP HOST | --prepare-installer EXE HOST]"),
+        _ => bail!(
+            "Usage: wind_input_voice_bridge [--prepare APP HOST | --prepare-installer EXE HOST]"
+        ),
     };
     if !worker {
         // exec 保持 Fcitx5 监护的 PID。父进程被强制终止时一并清理 Wine 进程树。
