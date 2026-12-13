@@ -1,6 +1,6 @@
 # WindInput 语音输入设计（Linux 优先）
 
-状态为可选开发版。Windows 已支持[独立听写与 TSF 原文档确认回填](../../scripts/voice/README.md)。[Linux Fcitx5 接入](../../scripts/voice/LINUX.md)已通过隔离桌面合成语音测试，实机验收范围见[开发记录](voice-integration-log.md)。两个前端各自管理听写和原输入位置，沿用豆包 1.1.3.7 正常客户端。Rust 核心没有新增录音或文本转发通道。百度 6.2.1.16 留作独立研究项。
+状态为可选开发版。[模式与配置](../../scripts/voice/README.md)和[验收记录](voice-integration-log.md)区分本地验证与联网验证。默认桥接使用 Windows 豆包输入法或 [Linux Wine 宿主](../../scripts/voice/LINUX.md)。实验性原生模式由清风服务以 `--voice-native` 独立子进程采音，`wind-voice-asr` 处理豆包输入法协议。两个前端各自校验原输入位置。百度 6.2.1.16 留作独立研究项。
 
 ## 1. 接口证据与边界
 
@@ -55,7 +55,7 @@
 
 Linux 的 `VoiceInput.cpp` 只在启用后匹配快捷键。每次由工作线程用一对私有 socket 启动一个宿主，停止后等待最终文本和成功退出，再经 Fcitx5 的 EventDispatcher 回到主线程。服务推送快捷键，听写结果留在插件与宿主之间。豆包工具栏、波形和剪贴板回退均限定在专用 Xvfb 和 Wine 前缀内。宿主不依赖尚未验证的 RPC 取文及回执接口。
 
-Windows 使用专用快捷键、TSF 进程与匿名共享映射，按 Enter 确认后才写入。两端的会话一次性，失败不重投。下列独立 Rust 宿主、协议和统一结算属于后续方案，未随开发版启用。
+Windows 使用专用快捷键、TSF 进程与匿名共享映射。桥接小窗按 Enter 确认，原生模式由第二次快捷键请求停止。原生模式失焦即取消。Linux 在状态帧的听写标识上增加模式位，切换模式取消旧会话。两端的会话一次性，失败不重投。下列统一 RPC 结算属于后续方案，未随开发版启用。
 
 ```text
 Fcitx5 addon ↔ wind-bridge ↔ wind-coordinator ↔ 语音宿主 ↔ Wine x64 辅助进程 ↔ 豆包 RPC

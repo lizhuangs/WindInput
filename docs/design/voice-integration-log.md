@@ -92,7 +92,26 @@ Linux 复用私有工具链时缺少 GIO 头文件和 glibconfig.h 的搜索路�
 
 豆包输入法 1.1.3.7 原先关闭全局唤起。在其设置中选择「临时模式」，保留右 Alt 长按与实时显示。重新打开设置后仍为临时模式，配置值为 `enableGlobalVoiceShortcut = true`、`globalVoiceMode = "temporary"`。选择临时模式和重新打开设置时都出现了登录窗口，关闭后未登录。没有证据表明登录是必要条件。
 
-在清风正式版激活的 Edge 临时文本框内模拟右 Alt 长按约 1.35 秒，前台保持在原窗口，未启动清风中转窗口，未观察到豆包激活或采音。此前模拟按键也无法触发小窗内的录音。实体键的跨输入法采音、松键提交、返回清风仍待验证。此入口不受清风语音开关控制，关闭方式见[使用说明](../../scripts/voice/README.md)。
+在清风正式版激活的 Edge 临时文本框内模拟右 Alt 长按约 1.35 秒，前台保持在原窗口，未启动清风中转窗口，未观察到豆包激活或采音。此前模拟按键也无法触发小窗内的录音。用户随后确认实体右 Alt 可以直接听写。此入口不受清风语音开关控制，关闭方式见[使用说明](../../scripts/voice/README.md)。
+
+## 原生模式与桥接模式（2026-12-13）
+
+原生模式的目标是使用豆包输入法客户端的语音协议，独立采音、识别并向原输入框提交。早期误选了火山引擎的商用接口，已移除其请求、密钥配置和测试。默认桥接保留已有行为。
+
+| 证据 | 范围与结论 |
+|---|---|
+| Windows 1.1.3.7 | [导入导出分析](voice-input.md)确认本地 RPC 入口，不能据此认定已经获得完整的云端协议。 |
+| Android 1.5.9，REA `ev_b62edc10b71683ba9a3bc1857db4b8878f4ccf0cbaae0c45907564812b90b9be` | APK 目录 10243 项。JADX 提供程序未配置，未完成反编译。另查 `classes.dex` 字符串和 `libaudioeffect.so` 的会话标记。 |
+| macOS 安装包，REA `ev_6bcfff33c36d397f165d3179be5658f99b671688109d949b50343151d9b1be0f`、`ev_ef80c41728236ac3487eb6eab478291c93e907640d533bc2677e9197e12144ba` | 外层 ZIP 206 项，内层 `DoubaoIme.zip` 643 项。另查主程序（SHA-256 `1debadcc0d34b97363d92f52a1389ddef170c72d75c501d256057f821a334a78`）的语音字符串。 |
+
+REA 的目录证据仅用于确认包和成员。独立字符串检查在 Android DEX 与 macOS 主程序中均发现相同的语音 WebSocket 地址和 `speech_opus`，在 Android 音频库与 macOS 主程序中均找到 `StartTask`、`StartSession`、`TaskRequest`、`FinishSession`、`SessionFinished` 和 `nonstream_result`。消息字段和时序参考[独立实现的协议定义](https://github.com/yangmoling/doubaoime-asr/blob/267972f815f519fd7c6149f85a8b7cc99daf61a5/doubaoime_asr/asr.proto)与[客户端流程](https://github.com/yangmoling/doubaoime-asr/blob/267972f815f519fd7c6149f85a8b7cc99daf61a5/doubaoime_asr/asr.py)。没有抓取个人会话或执行移动端程序，静态命中不能证明服务端接受当前请求。
+
+当前实现只支持外部提供的授权设备会话，配置见[原生模式说明](../../scripts/voice/README.md)。会话申请和续期尚未实现。本机缺少可用于直连的授权会话，未验证在线转写、免费使用条件或客户端版本兼容性。测试覆盖范围如下。
+
+- Rust 内存 WebSocket 测试验证 20 ms Opus 分帧及解码、Protobuf 会话、拒绝与中间结果处理。没有向外发送麦克风录音。
+- Windows 两种架构的 TSF 编译通过。RichEdit 固定结果测试通过 8 项，包括原生模式前台不切换和失焦取消。默认麦克风在 500 ms 时可能尚无数据，改为等待采样位置推进后提示。单独的两秒采音测试通过。另一次尝试将真实采音和固定应答串联时，测试窗口未取得前台，未进入录音流程。
+- Linux 在 WSL 下用独立驱动运行录音控制测试，验证停止、取消与断开。Fcitx5 插件在模式开发阶段通过 16 项 CTest 和私有总线固定应答测试。设备会话变量更名后尚未在完整 Linux 实机复测。
+- Rust 1.96 的服务编译检查、语音协议和服务的 Clippy 通过。协调器的严格 Clippy 在原有两处布尔表达式上报告 `nonminimal_bool`。重新生成设置资产后跨仓契约 3 项全过。设置程序全量单测 2496 项通过、6 项忽略，主题包上传测试 `package_upload_rejects_chunked_oversize` 在本机遇到 Windows 10054，单独复跑仍失败。
 
 ## 环境收尾
 
