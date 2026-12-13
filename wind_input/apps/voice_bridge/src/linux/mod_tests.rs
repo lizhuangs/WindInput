@@ -84,13 +84,18 @@ fn private_desktop() {
     if let Some(root) = env::var_os("WIND_BRIDGE_FIXTURE") {
         let dir = PathBuf::from(root);
         let desktop = display::Desktop::start().unwrap();
-        let result = capture::run(&dir, &dir.join("wine"), desktop);
+        let result = capture::run(&dir, &dir, &dir.join("wine"), desktop);
         assert_eq!(result.is_ok(), env::var("ACTION").unwrap() == "stop");
         return;
     }
-    for action in ["stop", "cancel", "early", "bad", "late"] {
+    for action in ["stop", "cancel", "early", "bad", "late", "timeout"] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
+        let warm = !matches!(action, "stop" | "early");
+        let marker = root.join(capture::CAPTURE_READY);
+        if warm {
+            File::create_new(&marker).unwrap();
+        }
         fixture(
             &root.join("wine"),
             r#"
@@ -112,7 +117,7 @@ esac"#,
             &root.join("pactl"),
             r#"
 cd "$WIND_BRIDGE_FIXTURE"
-if [ ! -e host ] || [ -e idle ]; then echo '[]'; exit; fi
+if [ ! -e host ] || [ -e idle ] || [ "$ACTION" = timeout ]; then echo '[]'; exit; fi
 if [ ! -e focused ]; then touch focused; echo '[]'; exit; fi
 if [ -e send ]; then
     touch pending
@@ -135,13 +140,27 @@ echo '[{"properties":{"application.name":"ImeService.exe"},"corked":false}]'"#,
         .env("ACTION", action)
         .stdin(Stdio::piped());
         let mut child = process::Process::piped(&mut cmd).unwrap();
-        let until = Instant::now() + Duration::from_secs(15);
+        let started = Instant::now();
+        let until = started + Duration::from_secs(15);
         let mut input = child.0.stdin.take().unwrap();
+        if action == "timeout" {
+            // 快速启动超时后只撤销标记，不通知前端已就绪。
+            let out = child.read(until, 4096, false, false).unwrap();
+            assert!(child.wait(until).unwrap().success());
+            assert!(!String::from_utf8(out).unwrap().lines().any(|line| line == "ready"));
+            assert!(!marker.exists());
+            continue;
+        }
         if action != "early" {
+            // 模拟服务与宿主各重试一次，给进程调度留余量，防止焦点就绪后再次长等。
+            let ready_by = if warm { started + Duration::from_secs(3) } else { until };
             loop {
-                let line = child.read(until, 256, true, false).unwrap();
+                let line = child.read(ready_by, 256, true, false).unwrap();
                 assert!(!line.is_empty(), "Missing ready for {action}");
                 if line == b"ready\n" {
+                    if !warm {
+                        assert!(started.elapsed() >= Duration::from_secs(3));
+                    }
                     break;
                 }
             }
@@ -161,6 +180,7 @@ echo '[{"properties":{"application.name":"ImeService.exe"},"corked":false}]'"#,
         }
         let out = child.read(until, 4096, false, false).unwrap();
         assert!(child.wait(until).unwrap().success(), "{action}");
+        assert_eq!(marker.exists(), action != "early");
         assert_eq!(
             String::from_utf8(out).unwrap().contains("final offline"),
             action == "stop"

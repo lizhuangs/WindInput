@@ -5,6 +5,8 @@ use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+pub(super) const CAPTURE_READY: &str = ".wind-voice-capture-ready-v1";
+
 fn deadline(seconds: u64) -> Instant {
     Instant::now() + Duration::from_secs(seconds)
 }
@@ -76,15 +78,24 @@ fn host(desktop: &Desktop, wine: &Path, app: &Path, service: &mut Process) -> Re
     bail!("Wine host unavailable")
 }
 
-fn listen(mut alive: impl FnMut() -> Result<()>) -> Result<()> {
+fn listen(marker: &Path, warm: bool, mut alive: impl FnMut() -> Result<()>) -> Result<()> {
     let until = deadline(8);
     while !recording()? {
-        ensure!(Instant::now() < until, "Recording unavailable");
+        if Instant::now() >= until {
+            // 只让下一次手动触发退回首次启动流程，不自动重录。
+            if warm {
+                let _ = std::fs::remove_file(marker);
+            }
+            bail!("Recording unavailable");
+        }
         alive()?;
         listening(80)?;
     }
     alive()?;
     listening(0)?;
+    if !warm {
+        let _ = std::fs::File::create_new(marker);
+    }
     let mut out = std::io::stdout().lock();
     out.write_all(b"ready\n")?;
     out.flush()?;
@@ -129,13 +140,18 @@ fn finish(mut host: Process, mut alive: impl FnMut() -> Result<()>) -> Result<Ve
     }
 }
 
-pub(super) fn run(app: &Path, wine: &Path, mut desktop: Desktop) -> Result<()> {
+pub(super) fn run(prefix: &Path, app: &Path, wine: &Path, mut desktop: Desktop) -> Result<()> {
     ensure!(!recording()?, "Recorder busy");
+    let marker = prefix.join(CAPTURE_READY);
+    let warm = marker.is_file();
     let mut service = service(&desktop, wine, app)?;
     let mut host = host(&desktop, wine, app, &mut service)?;
-    listening(1500)?;
+    // 新前缀的客户端初始化可能晚于 TSF 焦点就绪，首次成功采音后才省去等待。
+    listening(if warm { 0 } else { 1500 })?;
     desktop.focus()?;
-    listening(350)?;
+    if !warm {
+        listening(350)?;
+    }
     ensure!(!recording()?, "Recorder busy");
     let code = desktop.right_alt()?;
     desktop.server.alive()?;
@@ -143,7 +159,7 @@ pub(super) fn run(app: &Path, wine: &Path, mut desktop: Desktop) -> Result<()> {
     service.alive()?;
     listening(0)?;
     desktop.key(code, true)?;
-    let result = listen(|| {
+    let result = listen(&marker, warm, || {
         desktop.server.alive()?;
         service.alive()?;
         host.alive()

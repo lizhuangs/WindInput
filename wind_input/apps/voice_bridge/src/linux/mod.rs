@@ -120,7 +120,7 @@ pub(super) fn run() -> Result<()> {
     let app = prefix.join(prefix::APP);
     prefix::check_build(&app)?;
     process::listening(0)?;
-    capture::run(&app, &wine, display::Desktop::start()?)
+    capture::run(&prefix, &app, &wine, display::Desktop::start()?)
 }
 
 #[cfg(test)]
