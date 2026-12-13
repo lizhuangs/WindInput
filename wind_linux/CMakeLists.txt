@@ -26,6 +26,7 @@ option(WIND_BUILD_ADDON "Build the Fcitx5 addon" ON)
 option(WIND_VARIANT_DEV "Build the dev variant" OFF)
 # 仅接收本仓用 x64 MSVC 构建的辅助程序，不打包第三方输入法。
 set(WIND_VOICE_HOST "" CACHE FILEPATH "Path to the optional x64 wine_host.exe")
+set(WIND_VOICE_BRIDGE_BIN "" CACHE FILEPATH "Prebuilt Linux wind_input_voice_bridge (optional)")
 
 # 发行打包可覆盖的运行时默认路径（空 = 用源码里的 #ifndef 默认值）。
 # 打非 /usr 前缀的包（Nix、/opt 等）时由构建系统注入；PUBLIC 让单测读同一个值。
@@ -185,8 +186,11 @@ if(WIND_BUILD_ADDON)
 
     include(GNUInstallDirs)
     install(TARGETS windinput DESTINATION ${CMAKE_INSTALL_LIBDIR}/fcitx5)
-    set(WIND_VOICE_HELPER "${CMAKE_INSTALL_FULL_LIBEXECDIR}/windinput/voice/linux_voice.py"
-        CACHE FILEPATH "Linux 豆包听写宿主路径")
+    if(WIND_VOICE_HELPER STREQUAL "${CMAKE_INSTALL_FULL_LIBEXECDIR}/windinput/voice/linux_voice.py")
+        unset(WIND_VOICE_HELPER CACHE)
+    endif()
+    set(WIND_VOICE_HELPER "${CMAKE_INSTALL_FULL_LIBEXECDIR}/windinput/voice/wind_input_voice_bridge"
+        CACHE FILEPATH "Linux Wine 听写桥接程序路径")
     target_compile_definitions(windinput PRIVATE WIND_DOUBAO_VOICE="${WIND_VOICE_HELPER}")
     # 兼容旧构建目录中已移除的默认脚本路径，保留打包者指定的其他路径。
     if(WIND_NATIVE_VOICE_HELPER STREQUAL "${CMAKE_INSTALL_FULL_LIBEXECDIR}/windinput/voice/native_voice.py")
@@ -197,8 +201,26 @@ if(WIND_BUILD_ADDON)
     target_compile_definitions(windinput PRIVATE WIND_NATIVE_VOICE="${WIND_NATIVE_VOICE_HELPER}")
     if(WIND_VOICE_HOST)
         set(voice_dir "${CMAKE_INSTALL_LIBEXECDIR}/windinput/voice")
-        install(PROGRAMS ../scripts/voice/linux_voice.py DESTINATION "${voice_dir}")
-        install(FILES ../scripts/voice/run_trial.py DESTINATION "${voice_dir}")
+        set(bridge "${CMAKE_CURRENT_BINARY_DIR}/wind_input_voice_bridge")
+        if(WIND_VOICE_BRIDGE_BIN)
+            configure_file("${WIND_VOICE_BRIDGE_BIN}" "${bridge}" COPYONLY)
+        else()
+            find_program(WIND_CARGO cargo)
+            if(NOT WIND_CARGO)
+                message(FATAL_ERROR "Wine bridge requires cargo or WIND_VOICE_BRIDGE_BIN")
+            endif()
+            set(voice_target "${CMAKE_CURRENT_BINARY_DIR}/voice-target")
+            add_custom_target(wind_voice_bridge ALL
+                COMMAND "${WIND_CARGO}" build --release --locked -p wind_input_voice_bridge
+                        --target-dir "${voice_target}"
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                        "${voice_target}/release/wind_input_voice_bridge" "${bridge}"
+                BYPRODUCTS "${bridge}"
+                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../wind_input"
+                VERBATIM)
+            add_dependencies(windinput wind_voice_bridge)
+        endif()
+        install(PROGRAMS "${bridge}" DESTINATION "${voice_dir}")
         install(FILES "${WIND_VOICE_HOST}" DESTINATION "${voice_dir}" RENAME wine_host.exe)
     endif()
     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/share/fcitx5/addon/windinput.conf

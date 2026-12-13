@@ -28,38 +28,26 @@ Fcitx5 的「单独启用原生模式右 Alt 听写」默认关闭。仅在 Fcit
 
 以下步骤仅适用于桥接。使用独立 Wine 9 x64 前缀与用户自备的豆包输入法 1.1.3.7。前缀保留第三方客户端的本地状态，按个人数据管理。
 
-构建时指定 `WIND_VOICE_HOST` 并安装到 CMake 配置时的前缀，插件即可定位随包的 Wine 听写脚本。`WIND_INPUT_VOICE` 可覆盖该路径。默认独立前缀为 `${XDG_DATA_HOME:-$HOME/.local/share}/WindInput/voice-wine`。
-
-## 使用开发包
-
-适用于 Ubuntu 24.04 x86_64。需要 Fcitx5、支持语音配置的清风核心和配套的 `wind-setting`。仅凭版本号无法判断是否支持，设置页应有「按键 → 语音输入」，且服务支持 `keys.voice_enabled`。原版 0.137.0-beta.1 不带这两个配置项。开发包包含插件、配置描述、听写脚本与本仓编译的 Wine 宿主，不含清风核心、设置程序、第三方程序、词库或已初始化前缀。校验后解压到新的用户目录，检查下节运行依赖，再按“仅对当前会话试用”操作。
-
-```sh
-file=windinput-voice-0.137.0-beta.1-settings-ubuntu24.04-amd64.tar.gz
-sha256sum -c "$file.sha256"
-root="$HOME/.local/opt/windinput-voice"
-mkdir -p "$HOME/.local/opt"
-mkdir "$root" && tar -xzf "$file" -C "$root"
-ldd "$root/lib/fcitx5/libwindinput.so"
-```
+桥接程序 `wind_input_voice_bridge` 来自 `wind_input/apps/voice_bridge`。它负责初始化独立 Wine 前缀、管理私有 Xvfb 桌面、检测采音状态和返回最终文本。默认前缀为 `${XDG_DATA_HOME:-$HOME/.local/share}/WindInput/voice-wine`，兼容已初始化的同版前缀。无需 Python。如果旧开发包的 `WIND_INPUT_VOICE` 仍指向 `linux_voice.py`，插件会改用同目录的 `wind_input_voice_bridge`。程序缺失时不会运行旧脚本。
 
 ## 准备程序
 
-- 验证环境为 Ubuntu 24.04 x86_64、Fcitx5 5.1.7、Wine 9、PulseAudio 16.1。需要有 `zh_CN.UTF-8`、Python 3.11+、`pactl`、`Xvfb`、`xauth`、`xdotool`、`libXtst.so.6`、`libX11.so.6`、`unshare`、Wine x64 和 wineserver。PipeWire 需提供 PulseAudio 兼容服务，未在实体机验收。用户命名空间、挂载命名空间和 PID 命名空间必须可用。受限系统上若不能建立隔离，保持关闭。
+- 需要 x86_64 Linux、Fcitx5、支持语音设置的清风服务和设置程序。桥接依赖 `zh_CN.UTF-8`、`pactl`、`Xvfb`、`xauth`、`unshare`、Wine x64 和 wineserver。PipeWire 需提供 PulseAudio 兼容服务，未在实体机验收。用户命名空间、挂载命名空间和 PID 命名空间必须可用。受限系统上若不能建立隔离，保持关闭。
 - 自行构建时，在 Windows x64 MSVC 开发者终端运行以下命令，再将产物复制到 Linux。文件不含豆包代码。使用已有的 Linux 开发包可跳过该步。
 
 ```powershell
 cl.exe /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /MT /O2 /Fe:wine_host.exe scripts/voice/wine_host.cpp
 ```
 
-- 按仓库 Linux 构建流程编译包含听写支持的 Fcitx5 插件，给 CMake 增加 `-DWIND_VOICE_HOST=/绝对路径/wine_host.exe`。安装到暂存目录的例子如下。普通构建不指定此项就不会安装听写脚本，插件自身不链接 Wine。
+- 给 CMake 指定 `WIND_VOICE_HOST` 后，构建会调用 Cargo 编译 Rust 桥接程序，并将它和 `wine_host.exe` 安装到同一目录。也可用 `WIND_VOICE_BRIDGE_BIN` 指定预编译的 Linux 可执行文件绝对路径。未指定 `WIND_VOICE_HOST` 的普通构建不附带 Wine 桥接组件。
 
 ```sh
 cmake -S wind_linux -B build/voice -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX="$HOME/.local/opt/windinput-voice" \
   -DWIND_VOICE_HOST="$PWD/wine_host.exe"
 cmake --build build/voice -j4
 ctest --test-dir build/voice --output-on-failure
-cmake --install build/voice --prefix "$HOME/.local/opt/windinput-voice"
+cmake --install build/voice
 ```
 
 ## 仅对当前会话试用
@@ -74,13 +62,13 @@ voice="$root/libexec/windinput/voice"
 export WIND_VOICE_PREFIX="$HOME/.local/share/windinput/voice-wine"
 unshare --user --map-root-user --mount --pid --mount-proc --fork --kill-child true
 pactl get-default-source
-python3 "$voice/linux_voice.py" --prepare "${DOUBAO_DIR:?Set DOUBAO_DIR}" "$voice/wine_host.exe"
+"$voice/wind_input_voice_bridge" --prepare "${DOUBAO_DIR:?Set DOUBAO_DIR}" "$voice/wine_host.exe"
 ```
 
 让 Fcitx5 在启动时继承以下变量。若通过软件包已安装同一版本的插件，跳过两条 `FCITX_*` 路径设置。临时测试使用同一终端运行命令，保存编辑中的内容后再重启 Fcitx5。请按本机布局调整原有模块目录，确保同时能加载键盘和 DBus 模块。
 
 ```sh
-export WIND_INPUT_VOICE="$voice/linux_voice.py"
+export WIND_INPUT_VOICE="$voice/wind_input_voice_bridge"
 export FCITX_ADDON_DIRS="$root/lib/fcitx5:${FCITX_ADDON_DIRS:-/usr/lib/x86_64-linux-gnu/fcitx5}"
 export FCITX_DATA_DIRS="$root/share/fcitx5:${FCITX_DATA_DIRS:-/usr/share/fcitx5}"
 fcitx5 -rd
@@ -101,11 +89,11 @@ fcitx5 -rd
 
 ## 复测
 
-离线用例需要 Python 的 dbus-next、Fcitx5、pkg-config、DBus 和 gdbus。它在独立总线上加载构建目录的插件，宿主返回固定文本。
+Rust 测试可单独运行。`--include-ignored` 需要 Xvfb 和 xauth，模拟 Wine、录音与识别结果。Fcitx5 集成测试另需 Python 的 dbus-next、Fcitx5、pkg-config、DBus 和 gdbus。测试驱动不随桥接组件安装。
 
 ```sh
+(cd wind_input && cargo test --locked -p wind_input_voice_bridge -- --include-ignored)
 sh scripts/linux/voice-e2e.sh build/voice
-python3 -B scripts/voice/linux_voice_tests.py
 ```
 
 联网用例仅适用于[专用合成音频环境](README.md)。使用包含“你好”“星期”“语音”的合成中文 WAV。测试先取消一次，再听写一次，仅断言结果，不打印正文。

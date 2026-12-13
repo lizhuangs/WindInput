@@ -223,7 +223,9 @@ cl.exe /nologo /utf-8 /std:c++17 /EHsc /W4 /MT /O2 "/Fo$out/host.obj" "/Fe$out/w
 cl.exe /nologo /utf-8 /std:c++17 /EHsc /W4 /MT /O2 /DWIND_VOICE_WINE_TRIAL "/Fo$out/lab.obj" "/Fe$out/lab.exe" scripts/voice/doubao_probe.cpp /link /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup
 ```
 
-使用已启用 `zh_CN.UTF-8` 的 Linux 测试机，Python 3.9+、Wine x64、Xvfb、PulseAudio 和 util-linux。准备独立前缀，放置以下文件。不要包含用户数据。
+以下 Python 脚本仅用于独立实验，不随产品安装。日常使用的 [Linux Wine 桥接程序](LINUX.md#wine-桥接环境)由 Rust 实现。
+
+实验机需启用 `zh_CN.UTF-8`，并提供 Python 3.9+、Wine x64、Xvfb、PulseAudio 和 util-linux。准备独立前缀，放置以下文件。不要包含用户数据。
 
 - `drive_c/DoubaoIME/versions/v1.1.3.7/` 放用户同版 x64 安装文件，含 `ImeService.exe`、`tsf-oime-core.dll`、`doubaoime-rpc-new.dll`、依赖 DLL、`files` 和 `Assets`。脚本校验三个关键文件的 SHA-256。
 - `drive_c/wine_host.exe` 和 `drive_c/lab.exe` 为上面编译的文件。使用默认关闭全局语音快捷键的配置，确保前缀内没有服务运行。

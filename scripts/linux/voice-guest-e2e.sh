@@ -10,6 +10,7 @@ build="$(realpath "$2")"
 app="$(realpath "$3")"
 host="$(realpath "$4")"
 wav="$(realpath "$5")"
+test -x "$build/wind_input_voice_bridge" || exit 2
 test -s "$build/libwindinput.so" && test -s "$app/ImeService.exe" || exit 2
 test -s "$host" && test -s "$wav" || exit 2
 umask 077
@@ -36,6 +37,6 @@ pulseaudio -n --daemonize=yes --exit-idle-time=-1 --log-target="file:$lab/pulse.
     -L "module-null-sink sink_name=test_out rate=16000 channels=1 channel_map=mono" \
     -L "module-remap-source master=test_out.monitor source_name=synthetic"
 test "$(pactl list short sources | cut -f2 | sort | paste -sd,)" = "synthetic,test_out.monitor"
-python3 -B scripts/voice/linux_voice.py --prepare "$3" "$4"
+"$2/wind_input_voice_bridge" --prepare "$3" "$4"
 exec sh scripts/linux/voice-e2e.sh "$2" --allow-online-synthetic "$5"
 SH

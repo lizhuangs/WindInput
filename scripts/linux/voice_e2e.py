@@ -1,6 +1,7 @@
 """在私有总线上验证 Fcitx5 听写。默认宿主只返回固定文字。"""
 
 import asyncio
+import json
 import os
 from pathlib import Path
 import struct
@@ -9,8 +10,11 @@ import sys
 
 
 async def synthetic(context, shortcut, wav):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "voice"))
-    from linux_voice import recording
+    # 从私有音频服务独立观察采音状态，测试驱动不加载被测程序。
+    def recording():
+        raw = subprocess.check_output(["pactl", "-f", "json", "list", "source-outputs"], timeout=2)
+        return any(s.get("properties", {}).get("application.name") == "ImeService.exe"
+                   and not s.get("corked", False) for s in json.loads(raw))
 
     sources = subprocess.check_output(["pactl", "list", "short", "sources"], timeout=5)
     names = sorted(line.split()[1] for line in sources.splitlines() if line.strip())

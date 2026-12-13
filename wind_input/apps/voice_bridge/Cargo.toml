@@ -1,0 +1,16 @@
+[package]
+name = "wind_input_voice_bridge"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+anyhow.workspace = true
+getrandom.workspace = true
+libc = "0.2"
+serde_json.workspace = true
+sha2.workspace = true
+tempfile = "3"
+x11rb = { version = "0.13", features = ["xtest"] }

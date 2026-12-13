@@ -1,4 +1,4 @@
-// 仅供独占 Wine 前缀和私有 Xvfb。桌面、剪贴板与进程组的隔离由 linux_voice.py 建立。
+// 仅供独占 Wine 前缀和私有 Xvfb。桌面、剪贴板与进程组的隔离由 wind_input_voice_bridge 建立。
 #pragma once
 
 #include <cwchar>

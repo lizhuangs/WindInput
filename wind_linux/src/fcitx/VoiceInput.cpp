@@ -3,6 +3,7 @@
 #include "KeyMap.h"
 
 #include <cstdlib>
+#include <filesystem>
 #include <unistd.h>
 
 #include <fcitx-utils/capabilityflags.h>
@@ -63,7 +64,12 @@ void WindEngine::reloadConfig()
     if (!helper || !*helper) {
         helper = external ? WIND_NATIVE_VOICE : WIND_DOUBAO_VOICE;
     }
-    std::string path = *helper == '/' && access(helper, X_OK) == 0 ? helper : "";
+    // 旧开发包将脚本绝对路径写入环境变量。升级后只查找同目录的新程序。
+    std::filesystem::path program(helper);
+    if (!external && program.filename() == "linux_voice.py") {
+        program.replace_filename("wind_input_voice_bridge");
+    }
+    std::string path = program.is_absolute() && access(program.c_str(), X_OK) == 0 ? program.string() : "";
     if (previous != *config_.voiceMode || previousHold != *config_.nativeHold || path != voiceHelper_) {
         cancelVoice();
         voiceHelper_ = std::move(path);

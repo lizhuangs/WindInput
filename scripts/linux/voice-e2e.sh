@@ -23,24 +23,27 @@ export FCITX_DATA_DIRS="$build/share/fcitx5:$(pkg-config --variable=prefix Fcitx
 export PYTHONDONTWRITEBYTECODE=1
 unset WIND_INPUT_VOICE_KEY WIND_VOICE_SESSION WIND_VOICE_SESSION_PROVIDER WIND_VOICE_AUTO_GUEST PYTHONOPTIMIZE
 unset DISPLAY WAYLAND_DISPLAY
-export WIND_INPUT_VOICE="$W/host" WIND_INPUT_SERVICE="$W/no-service" WIND_INPUT_NATIVE_VOICE="$W/external"
+export WIND_INPUT_SERVICE="$W/no-service" WIND_INPUT_NATIVE_VOICE="$W/external"
 export WIND_SYNTHETIC_WAV="" TEST_TIMEOUT=25
 if [ "$#" -eq 1 ] || { [ "$#" -eq 2 ] && [ "$2" = "--native-only" ]; }; then
-    printf '#!/bin/sh\nexec python3 "$REP/scripts/linux/voice_e2e.py" --fixture\n' >"$W/host"
+    # 模拟旧版环境变量和残留脚本，必须改用同目录下的新宿主。
+    export WIND_INPUT_VOICE="$W/linux_voice.py"
+    ln -s /bin/false "$WIND_INPUT_VOICE"
+    printf '#!/bin/sh\nexec python3 "$REP/scripts/linux/voice_e2e.py" --fixture\n' >"$W/wind_input_voice_bridge"
     export WIND_INPUT_SERVICE="$W/service" WIND_VOICE_SESSION=offline-fixture
     printf '#!/bin/sh\n[ "$#" -eq 1 ] && [ "$1" = "--voice-native" ] || exit 1\nexec python3 "$REP/scripts/linux/voice_e2e.py" --native-fixture\n' >"$W/service"
     printf '#!/bin/sh\n[ "$#" -eq 0 ] || exit 1\nexec python3 "$REP/scripts/linux/voice_e2e.py" --external-fixture\n' >"$W/external"
-    chmod 700 "$W/service" "$W/external"
+    chmod 700 "$W/service" "$W/external" "$W/wind_input_voice_bridge"
     if [ "$#" -eq 2 ]; then export WIND_INPUT_VOICE="$W/absent"; fi
 elif [ "$#" -eq 3 ] && [ "$2" = "--allow-online-synthetic" ] && [ "$$" -eq 1 ]; then
     export WIND_SYNTHETIC_WAV="$(realpath "$3")" TEST_TIMEOUT=120
     test -s "$WIND_SYNTHETIC_WAV"
-    printf '#!/bin/sh\nexec python3 "$REP/scripts/voice/linux_voice.py"\n' >"$W/host"
+    export WIND_INPUT_VOICE="$build/wind_input_voice_bridge"
+    test -x "$WIND_INPUT_VOICE"
 else
     echo "Expected BUILD [--native-only] or isolated PID 1 with BUILD --allow-online-synthetic WAV" >&2
     exit 1
 fi
-chmod 700 "$W/host"
 cat >"$W/fcitx/profile" <<'EOF'
 [Groups/0]
 Name=Default
