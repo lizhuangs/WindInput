@@ -2,7 +2,22 @@
 
 2026-12-13 在 Windows 上用原生 MSVC 构建清风输入法，生成未签名的
 `dist/WindInput-Setup-0.137.0-beta.2.exe`。本次只做本地打包和静态验包，未安装、未发布、未推送更新。
-release 配置包含 x64 和 x86 两份 TSF DLL，不包含仅在 x64 dev 构建中启用的听写宿主。
+同版本有两份安装包。请用文末的 SHA-256 识别包含 `wind_voice.exe` 的重打包版本。
+
+## beta.2 听写组件漏包与修复
+
+首包有 103 个文件，SHA-256 为 `6726960907F47CFD5EEB9F51D9DC02BC34384B7105D4061ED8CAA6714AE71BC5`。
+当时只有 x64 dev 构建启用了听写宿主，release 安装目录缺少 `wind_voice.exe`。
+启用语音输入后，核心在加载配置时检查主程序同目录的宿主文件。文件缺失时会移除
+`voice_input` 快捷键绑定，见 `wind_input/crates/wind-coordinator/src/config_bundle.rs`。
+
+重打包使用基于 `32311abc` 的工作区，包含尚未提交的打包脚本和 TSF 版本资源修复。
+现在 x64 release 和 dev 均在 x64 构建阶段启用 `WIND_TSF_VOICE`，两份 TSF DLL 共用一个
+x64 听写宿主。此规则不适用于 ARM64 包。
+
+本次保留原有 beta.2 核心、设置程序、便携启动器和词库。临时设置版本后先运行
+`.\scripts\dev.ps1 m1`，再执行下文的发布数据和宿主检查，最后用 `.\scripts\dev.ps1 8s`
+重新封包。无需从安装目录复制程序，也无需重新运行 `gd`。若目录已有同名旧包，须等打包命令成功退出后再验包。
 
 ## 构建输入
 
@@ -69,19 +84,24 @@ cmake --version
 | 命令 | 本次结果 |
 |---|---|
 | `.\scripts\dev.ps1 m2` | 用 Rust 1.96.0 重编核心、扩展宿主和同步进程，复制 `wind_cli.bat` |
-| `.\scripts\dev.ps1 m1` | 用 VS 2026 构建并检查 Win32 和 x64 两份 DLL |
+| `.\scripts\dev.ps1 m1` | 用 VS 2026 构建 Win32 和 x64 两份 DLL 及 x64 的 `wind_voice.exe` |
 | `.\scripts\dev.ps1 m3` | 生成 `wind_setting.exe` |
 | `.\scripts\dev.ps1 m4` | 生成 `wind_portable.exe` |
 | `.\scripts\dev.ps1 gd` | 下载词库并在 `build_dev/data/` 组装 94 个文件 |
 
-`8s` 会复用 `build/`，跳过全量构建和发布数据校验。本次将 `gd` 的输出复制到空的目标位置，
-再通过点调用加载脚本内的 `Verify-DistData`，检查词库、拼音反查、辅助码、中英释义和 OpenCC 数据。
+`8s` 会复用 `build/`，跳过全量构建和发布数据校验。初次分步构建时复制 `gd` 的输出。
+复用已核对的同版本数据时跳过复制，直接从点调用加载脚本开始执行。
+`Test-VoiceHost` 检查文件存在、架构为 x64 且产品版本与 `docs/VERSION` 一致。`8s` 封包前也会执行此检查。
 
 ```powershell
 if (Test-Path build/data) { throw 'Review existing build/data before copying' }
 Copy-Item build_dev/data build -Recurse
+```
+
+```powershell
 . .\scripts\dev.ps1 help | Out-Null
 if (!(Verify-DistData)) { throw 'Distribution data verification failed' }
+if (!(Test-VoiceHost $BuildDir)) { throw 'Voice host verification failed' }
 ```
 
 本次预先编译了安装器三件套。`8s` 在三件套齐全时会跳过安装器编译，更新过安装器源码后应重新执行这两条构建命令。
@@ -107,10 +127,15 @@ if ($LASTEXITCODE) { throw 'Packaging failed' }
 ```powershell
 $expected = (Get-Content docs/VERSION -Raw).Trim()
 $setup = "dist/WindInput-Setup-$expected.exe"
-../wind-installer/target/release/wind-packer.exe inspect --file $setup
+$manifest = ../wind-installer/target/release/wind-packer.exe inspect --file $setup
 if ($LASTEXITCODE) { throw 'Cannot read installer manifest' }
+$manifest
+if (!($manifest -match '^\s*owned_entries\s*=.*"wind_voice\.exe"')) {
+    throw 'Missing wind_voice.exe in installer manifest'
+}
 $files = @('wind_input.exe', 'wind_input_ext.exe', 'wind_input_sync.exe',
-           'wind_setting.exe', 'wind_portable.exe', 'wind_tsf.dll', 'wind_tsf_x86.dll')
+           'wind_setting.exe', 'wind_portable.exe', 'wind_tsf.dll', 'wind_tsf_x86.dll',
+           'wind_voice.exe')
 $paths = @($setup) + @($files | ForEach-Object { "build/$_" })
 foreach ($path in $paths) {
     $actual = (Get-Item -LiteralPath $path -ErrorAction Stop).VersionInfo.ProductVersion
@@ -124,13 +149,15 @@ $hash
 
 | 本次检查项 | 结果 |
 |---|---|
-| 安装包大小 | 36,952,501 字节 |
-| 内嵌清单 | 103 个文件，Zstd 压缩，主程序为 `wind_input.exe` |
-| 清单、安装包及 7 个组件的版本 | `0.137.0-beta.2` |
+| 安装包大小 | 36,980,127 字节 |
+| 内嵌清单 | 104 个文件，Zstd 压缩，主程序为 `wind_input.exe`，顶层包含 `wind_voice.exe` |
+| 清单、安装包及 8 个组件的版本 | `0.137.0-beta.2` |
+| 听写宿主 | 用安装器的 `ArchiveReader` 从 EXE 解出 `wind_voice.exe`，155,136 字节，与 `build/wind_voice.exe` 逐字节一致 |
 | 发布数据 | 校验通过，含 9 个 OpenCC 词典 |
 | Authenticode | `NotSigned` |
-| SHA-256 | `6726960907F47CFD5EEB9F51D9DC02BC34384B7105D4061ED8CAA6714AE71BC5` |
+| SHA-256 | `0F7080336BDEA19A22A3EEB30FE35ADA0678849356A46EFD968550A517B73E68` |
 
-本次仅还原了自己对 `docs/VERSION` 的临时修改，随后用 `git status --short` 确认工作区干净。
+验包后仅还原本次对 `docs/VERSION` 的临时修改，用 `git status --short` 核对原有改动仍保留。
 关闭独立打包会话即可取消工具链覆盖。交付文件为安装包 EXE，可附带同名 `.exe.sha256` 校验文件。
-安装、输入法注册、实际输入和卸载仍需在 Windows 测试环境中验证。
+安装、输入法注册、实际输入和卸载仍需在 Windows 测试环境中验证。验证听写时先确认安装目录的
+`wind_voice.exe` 与 `wind_input.exe` 同级，再启用语音输入，重新加载配置并测试所设快捷键。
