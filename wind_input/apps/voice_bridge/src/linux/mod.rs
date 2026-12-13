@@ -12,20 +12,18 @@ use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 
-fn executable(names: &[&str]) -> Result<PathBuf> {
-    let paths = env::var_os("PATH").unwrap_or_default();
-    for name in names {
-        for dir in env::split_paths(&paths).chain([PathBuf::from("/usr/lib/wine")]) {
-            let path = dir.join(name);
-            if path.is_absolute()
-                && path.is_file()
-                && path.metadata()?.permissions().mode() & 0o111 != 0
-            {
-                return Ok(path);
-            }
+fn wine_pair(paths: &[PathBuf]) -> Result<(PathBuf, PathBuf)> {
+    for dir in paths.iter().filter(|p| p.is_absolute()) {
+        let find = |names: [&str; 2]| {
+            names.into_iter().map(|name| dir.join(name)).find(|path| {
+                path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            })
+        };
+        if let (Some(wine), Some(server)) = (find(["wine64", "wine"]), find(["wineserver", "wineserver64"])) {
+            return Ok((wine, server));
         }
     }
-    bail!("Wine executable unavailable")
+    bail!("Wine and wineserver unavailable in the same directory")
 }
 
 fn prefix_path() -> Result<PathBuf> {
@@ -53,14 +51,21 @@ pub(super) fn run() -> Result<()> {
     if worker {
         args.remove(0);
     }
+    let installer = args.first().is_some_and(|arg| arg == "--prepare-installer");
     let prepare = match args.as_slice() {
         [] => None,
-        [flag, app, host] if flag == "--prepare" => Some((PathBuf::from(app), PathBuf::from(host))),
-        _ => bail!("Usage: wind_input_voice_bridge [--prepare APP HOST]"),
+        [flag, app, host] if flag == "--prepare" || installer => {
+            Some((PathBuf::from(app), PathBuf::from(host)))
+        }
+        _ => bail!("Usage: wind_input_voice_bridge [--prepare APP HOST | --prepare-installer EXE HOST]"),
     };
     if !worker {
         // exec 保持 Fcitx5 监护的 PID。父进程被强制终止时一并清理 Wine 进程树。
-        return Err(Command::new("unshare")
+        let mut command = Command::new("unshare");
+        if installer {
+            command.arg("--net").env("PULSE_SERVER", "unix:/dev/null");
+        }
+        return Err(command
             .args([
                 "--user",
                 "--map-root-user",
@@ -94,9 +99,15 @@ pub(super) fn run() -> Result<()> {
     );
     // SAFETY: 本进程尚未启动线程，所有新文件仅供当前用户使用。
     unsafe { libc::umask(0o077) };
-    let wine = executable(&["wine64", "wine"])?;
+    let mut paths = env::split_paths(&env::var_os("PATH").unwrap_or_default()).collect::<Vec<_>>();
+    paths.extend([
+        PathBuf::from("/usr/lib/wine"),
+        PathBuf::from("/opt/deepin-wine11-stable/bin"),
+        PathBuf::from("/opt/deepin-wine10-stable/bin"),
+    ]);
+    let (wine, server) = wine_pair(&paths)?;
     if let Some((app, host)) = prepare {
-        return prefix::prepare(&prefix, &app, &host, &wine);
+        return prefix::prepare(&prefix, &app, &host, &wine, &server, installer);
     }
     let lock = File::open(prefix.join(prefix::MARKER))?;
     lock.try_lock()?;

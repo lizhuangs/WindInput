@@ -27,7 +27,7 @@ Fcitx5 的「单独启用社区豆包桥接右 Alt 听写」默认关闭。仅�
 
 ## Wine 桥接环境
 
-以下步骤仅适用于桥接。使用独立 Wine 9 x64 前缀与用户自备的豆包输入法 1.1.3.7。前缀保留第三方客户端的本地状态，按个人数据管理。
+以下步骤仅适用于桥接。使用独立 Wine x64 前缀与用户自备的豆包输入法 1.1.3.7。前缀保留第三方客户端的本地状态，按个人数据管理。桥接按 `PATH`、`/usr/lib/wine`、`/opt/deepin-wine11-stable/bin`、`/opt/deepin-wine10-stable/bin` 的顺序查找同目录的 Wine 和 wineserver。使用自选版本时，将其 bin 目录置于 `PATH` 最前，并让 Fcitx5 继承同一环境。
 
 桥接程序 `wind_input_voice_bridge` 来自 `wind_input/apps/voice_bridge`。它负责初始化独立 Wine 前缀、管理私有 Xvfb 桌面、检测采音状态和返回最终文本。默认前缀为 `${XDG_DATA_HOME:-$HOME/.local/share}/WindInput/voice-wine`，兼容已初始化的同版前缀。无需 Python。如果旧开发包的 `WIND_INPUT_VOICE` 仍指向 `linux_voice.py`，插件会改用同目录的 `wind_input_voice_bridge`。程序缺失时不会运行旧脚本。
 
@@ -38,6 +38,12 @@ Fcitx5 的「单独启用社区豆包桥接右 Alt 听写」默认关闭。仅�
 
 ```powershell
 cl.exe /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /MT /O2 /Fe:wine_host.exe scripts/voice/wine_host.cpp
+```
+
+也可在 Linux 上用 MinGW-w64 构建独立宿主。
+
+```sh
+x86_64-w64-mingw32-g++-posix -std=c++17 -O2 -static -s scripts/voice/wine_host.cpp -o wine_host.exe -lole32 -luser32 -luuid
 ```
 
 - 给 CMake 指定 `WIND_VOICE_HOST` 后，构建会调用 Cargo 编译 Rust 桥接程序，并将它和 `wine_host.exe` 安装到同一目录。也可用 `WIND_VOICE_BRIDGE_BIN` 指定预编译的 Linux 可执行文件绝对路径。单独构建插件时，未指定 `WIND_VOICE_HOST` 则不附带 Wine 桥接组件。
@@ -54,9 +60,9 @@ cmake --install build/voice
 
 ## 仅对当前会话试用
 
-保留系统已安装的同版 WindInput 服务、词库和 Fcitx5。开发包使用上面的暂存目录布局。不要复制带个人账号、配置、录音或词库的前缀。准备用户自有豆包安装中的完整 x64 版本目录，需包含 `ImeService.exe`、`tsf-oime-core.dll`、`doubaoime-rpc-new.dll`、其余依赖、`files` 和 `Assets`。前三个文件按版本做 SHA-256 检查。
+保留系统已安装的同版 WindInput 服务、词库和 Fcitx5。开发包使用上面的暂存目录布局。不要复制带个人账号、配置、录音或词库的前缀。初始化可选用安装包或已有版本目录，两种方式都校验 `ImeService.exe`、`tsf-oime-core.dll` 和 `doubaoime-rpc-new.dll` 的 SHA-256。
 
-先检查隔离与音频。下面的命令仅在指定前缀不存在时初始化它，不触发听写。请提前把 `DOUBAO_DIR` 设为自己的版本目录。首次初始化需要约 1.5 GB 空间。若失败请先定位缺少的依赖，重新准备时换一个空位置。不要把已有的 Wine 前缀用作目标。
+先检查隔离与音频。初始化仅接受尚不存在的目标前缀，不触发听写。目标位置预留约 1.5 GB。若失败请先定位缺少的依赖，重新准备时换一个空位置。
 
 ```sh
 root="$HOME/.local/opt/windinput-voice"
@@ -64,6 +70,17 @@ voice="$root/libexec/windinput/voice"
 export WIND_VOICE_PREFIX="${XDG_DATA_HOME:-$HOME/.local/share}/WindInput/voice-wine"
 unshare --user --map-root-user --mount --pid --mount-proc --fork --kill-child true
 pactl get-default-source
+```
+
+使用安装包时，将 `DOUBAO_INSTALLER` 设为可信的 `DoubaoIME_Installer_1.1.3.7_release.exe` 路径。桥接先校验安装包副本，再在独立网络命名空间和临时 Wine 前缀内静默运行安装器。此步骤需要 `unshare --net` 可用，且 `/tmp` 另有约 1.5 GB 空间。仅复制版本目录，随后在目标前缀重新注册 DLL。临时前缀不会隔离用户文件访问。
+
+```sh
+"$voice/wind_input_voice_bridge" --prepare-installer "${DOUBAO_INSTALLER:?Set DOUBAO_INSTALLER}" "$voice/wine_host.exe"
+```
+
+已有完整的 x64 版本目录时可跳过安装包。将 `DOUBAO_DIR` 设为包含上述三个文件、其余依赖、`files` 和 `Assets` 的 `versions/v1.1.3.7` 目录。
+
+```sh
 "$voice/wind_input_voice_bridge" --prepare "${DOUBAO_DIR:?Set DOUBAO_DIR}" "$voice/wine_host.exe"
 ```
 

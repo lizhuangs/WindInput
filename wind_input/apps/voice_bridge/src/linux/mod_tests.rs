@@ -5,6 +5,23 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+// 多个 Wine 并存时，不可跨安装目录拼接启动器和服务。
+#[test]
+fn pairs_wine_and_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("partial");
+    fs::create_dir(&first).unwrap();
+    fixture(&first.join("wine64"), "exit 1");
+    fixture(&dir.path().join("wineserver"), "exit 0");
+    let paths = [first, dir.path().to_owned()];
+    assert!(wine_pair(&paths).is_err());
+    fixture(&dir.path().join("wine"), "exit 0");
+    assert_eq!(
+        wine_pair(&paths).unwrap(),
+        (dir.path().join("wine"), dir.path().join("wineserver"))
+    );
+}
+
 // 失败初始化不能改写现有目录或发布可用标记。
 #[test]
 fn protects_existing_prefix() {
@@ -12,7 +29,7 @@ fn protects_existing_prefix() {
     let root = dir.path();
     let host = root.join("host");
     fs::write(&host, "unchanged").unwrap();
-    assert!(prefix::prepare(root, root, &host, &host).is_err());
+    assert!(prefix::prepare(root, root, &host, &host, &host, false).is_err());
     assert_eq!(fs::read(host).unwrap(), b"unchanged");
     assert!(!root.join(prefix::MARKER).exists());
 }
