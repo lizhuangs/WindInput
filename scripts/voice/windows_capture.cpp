@@ -120,24 +120,48 @@ Mic microphone(IMMDeviceEnumerator* devices, DWORD pid) {
     return Mic::Idle;
 }
 
-bool activate_doubao() {
-    ComPtr<ITfInputProcessorProfileMgr> profiles;
-    if (FAILED(CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
-                                IID_PPV_ARGS(&profiles)))) {
-        return false;
+class CaptureProfile {
+public:
+    bool activate() {
+        if (FAILED(CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                                    IID_PPV_ARGS(&profiles_)))
+            || profiles_->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &previous_) != S_OK) return false;
+        CLSIDFromString(L"{9D2B2E2B-3C93-4D2F-9D35-6EEB85F0D2B0}", &service_);
+        CLSIDFromString(L"{2B4D4B3A-4D4F-4C0A-8E66-7F771A2B9C10}", &profile_);
+        if (is_doubao(previous_)) return true;
+        const LANGID lang = MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED);
+        changed_ = SUCCEEDED(profiles_->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR,
+                               lang, service_, profile_, nullptr, flags));
+        TF_INPUTPROCESSORPROFILE current{};
+        return changed_ && profiles_->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &current) == S_OK
+            && is_doubao(current);
     }
-    GUID service{}, profile{};
-    CLSIDFromString(L"{9D2B2E2B-3C93-4D2F-9D35-6EEB85F0D2B0}", &service);
-    CLSIDFromString(L"{2B4D4B3A-4D4F-4C0A-8E66-7F771A2B9C10}", &profile);
-    const LANGID lang = MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED);
-    TF_INPUTPROCESSORPROFILE current{};
-    return SUCCEEDED(profiles->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, lang, service, profile,
-                    nullptr, TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE))
-        && profiles->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &current) == S_OK
-        && current.clsid == service && current.guidProfile == profile;
-}
 
-bool write_text(HWND edit, Destination* target) {
+    // 先在听写进程恢复原输入法，再归还前台。否则浏览器可能在回填时停用原 TSF 会话。
+    bool restore() {
+        if (!changed_) return true;
+        changed_ = false;
+        TF_INPUTPROCESSORPROFILE current{};
+        return profiles_->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &current) == S_OK
+            && is_doubao(current)
+            && SUCCEEDED(profiles_->ActivateProfile(previous_.dwProfileType, previous_.langid,
+                         previous_.clsid, previous_.guidProfile, previous_.hkl, flags));
+    }
+
+    ~CaptureProfile() { restore(); }
+
+private:
+    bool is_doubao(const TF_INPUTPROCESSORPROFILE& p) const {
+        return p.clsid == service_ && p.guidProfile == profile_;
+    }
+    static constexpr DWORD flags = TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
+    ComPtr<ITfInputProcessorProfileMgr> profiles_;
+    TF_INPUTPROCESSORPROFILE previous_{};
+    GUID service_{}, profile_{};
+    bool changed_ = false;
+};
+
+bool write_text(HWND edit, Destination* target, CaptureProfile& profile) {
     const int length = GetWindowTextLengthW(edit);
     if (length <= 0 || length >= max_chars) {
         return false;
@@ -148,7 +172,7 @@ bool write_text(HWND edit, Destination* target) {
     }
     if (target) {
         text.resize(length);
-        if (!voice::valid_text(text)) return false;
+        if (!voice::valid_text(text) || !profile.restore()) return false;
         return target->insert(GetParent(edit), text);
     }
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -180,6 +204,10 @@ LRESULT CALLBACK on_edit(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DW
 
 LRESULT CALLBACK on_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     auto* window = reinterpret_cast<Window*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    // 单独松开 Alt 时不能进入系统菜单的消息循环，否则听写计时和取消都会停住。
+    if (msg == WM_SYSCOMMAND && (wp & 0xfff0) == SC_KEYMENU && lp == 0) {
+        return 0;
+    }
     if (window && msg == WM_COMMAND && HWND(lp) == window->edit && HIWORD(wp) == EN_CHANGE) {
         window->session.changed(GetTickCount64());
     }
@@ -197,7 +225,8 @@ int listen(HWND hwnd, Window& window, IMMDeviceEnumerator* devices, DWORD pid, b
            Destination* target) {
     SetForegroundWindow(hwnd);
     SetFocus(window.edit);
-    if (!activate_doubao()) {
+    CaptureProfile profile;
+    if (!profile.activate()) {
         std::fputs("profile_activation_failed\n", stderr);
         return 3;
     }
@@ -230,6 +259,11 @@ int listen(HWND hwnd, Window& window, IMMDeviceEnumerator* devices, DWORD pid, b
             if (pressed_now != key_down) {
                 std::fputs(pressed_now ? "right_alt_down\n" : "right_alt_up\n", stderr);
                 key_down = pressed_now;
+                if (session.phase == Phase::Ready) {
+                    SetWindowTextW(window.status, key_down
+                        ? L"已检测到右 Alt，等待豆包开始录音…\r\n请保持按住，看到波形后再说话。"
+                        : L"未检测到豆包录音。请点击下方输入框，\r\n再长按右 Alt。按 Esc 取消。");
+                }
             }
             const Mic mic = microphone(devices, pid);
             if (mic == Mic::Unknown) {
@@ -266,7 +300,7 @@ int listen(HWND hwnd, Window& window, IMMDeviceEnumerator* devices, DWORD pid, b
                     std::fputs("target_changed\n", stderr);
                     return 5;
                 }
-                return write_text(window.edit, target) ? 0 : 8;
+                return write_text(window.edit, target, profile) ? 0 : 8;
             }
             continue;
         }

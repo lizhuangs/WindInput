@@ -6777,7 +6777,8 @@ void CTextService::_StartVoice()
     AddRef();
     std::shared_ptr<CTextService> owner(this, [](CTextService* service) { service->Release(); });
     _voice.start(_pThreadMgr, _tfClientId, [this, owner](ITfContext* context, TfEditCookie cookie) {
-        return _hasThreadFocus && _hasTextInputContext && !_bKeyboardDisabled && !IsPasswordScope()
+        // 跨线程窗口的焦点通知可能晚于编辑锁。会话已实时校验前台、编辑线程和 TSF 文档。
+        return _hasTextInputContext && !_bKeyboardDisabled && !IsPasswordScope()
             && !_focusIsPassword && !HasCompositionOrRecover() && _pendingCommitPrefix.empty()
             && _pTextEditSinkContext == context && _dwTextEditSinkCookie != TF_INVALID_COOKIE
             && !ReadContextCompartmentBool(context, kGuidCompartmentKeyboardDisabled, L"KEYBOARD_DISABLED")

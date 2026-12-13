@@ -8,7 +8,7 @@
 namespace wind::voice {
 // x86 宿主和 x64 辅助进程共享，布局不能含指针或随位数变化的类型。
 struct Packet {
-    enum : LONG { Pending, Bound, Confirmed, Cancelled };
+    enum : LONG { Pending, Bound, Confirmed, Cancelled, Returning };
     volatile LONG state;
     DWORD root, focus, pid, tid;
     DWORD length;
@@ -19,21 +19,35 @@ struct Packet {
         info.cbSize = sizeof(info);
         DWORD owner = 0;
         HWND foreground = GetForegroundWindow();
+        // TSF 绑定编辑线程。现代记事本的同进程顶层窗口由另一个线程管理。
         return foreground && HandleToULong(foreground) == root
-            && GetWindowThreadProcessId(foreground, &owner) == tid && owner == pid
+            && GetWindowThreadProcessId(foreground, &owner) && owner == pid
             && GetGUIThreadInfo(tid, &info) && info.hwndActive == foreground
-            && info.hwndFocus && HandleToULong(info.hwndFocus) == focus;
+            && info.hwndFocus && HandleToULong(info.hwndFocus) == focus
+            && GetWindowThreadProcessId(info.hwndFocus, &owner) == tid && owner == pid
+            && GetAncestor(info.hwndFocus, GA_ROOT) == foreground;
     }
 
     bool confirm(const std::wstring& value) {
         if (state != Bound || value.empty() || value.size() >= 65536
             || value.find_first_of(L"\r\n\0", 0, 3) != std::wstring::npos) return false;
-        if (!SetForegroundWindow(reinterpret_cast<HWND>(LongToHandle(static_cast<LONG>(root))))) return false;
-        for (int i = 0; i < 25 && !matches(); ++i) Sleep(10);
-        if (!matches()) return false;
+        if (InterlockedCompareExchange(&state, Returning, Bound) != Bound) return false;
+        const HWND host = GetForegroundWindow();
+        const HWND target = reinterpret_cast<HWND>(ULongToHandle(static_cast<LONG>(root)));
+        SetForegroundWindow(target);
+        // 跨线程激活可能等候听写窗口处理同步消息，不能只睡眠等焦点恢复。
+        const auto deadline = GetTickCount64() + 1000;
+        while (!matches()) {
+            HWND current = GetForegroundWindow();
+            if (state != Returning || GetTickCount64() >= deadline
+                || (current && current != host && current != target)) return false;
+            MSG msg{};
+            PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE);
+            Sleep(10);
+        }
         length = static_cast<DWORD>(value.size());
         memcpy(text, value.data(), length * sizeof(wchar_t));
-        return InterlockedCompareExchange(&state, Confirmed, Bound) == Bound;
+        return InterlockedCompareExchange(&state, Confirmed, Returning) == Returning;
     }
 };
 static_assert(sizeof(Packet) == 24 + 65536 * 2);

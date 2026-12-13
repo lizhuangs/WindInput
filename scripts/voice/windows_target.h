@@ -20,10 +20,12 @@ public:
     bool bind() {
         if (current_ || root_) return false;
         root_ = GetForegroundWindow();
-        thread_ = GetWindowThreadProcessId(root_, &pid_);
-        if (!thread_ || pid_ == GetCurrentProcessId()) return false;
+        rootThread_ = GetWindowThreadProcessId(root_, &pid_);
+        if (!rootThread_ || pid_ == GetCurrentProcessId()) return false;
         edit_ = focused();
-        if (!edit_ || !writable()) return false;
+        if (!edit_) return false;
+        editThread_ = GetWindowThreadProcessId(edit_, nullptr);
+        if (!editThread_ || !writable()) return false;
         current_ = this;
         changes_ = watch(EVENT_OBJECT_VALUECHANGE);
         destroy_ = watch(EVENT_OBJECT_DESTROY);
@@ -70,7 +72,7 @@ private:
     static constexpr UINT timeout_ms = 250;
     inline static thread_local EditTarget* current_ = nullptr;
     HWND root_ = nullptr, edit_ = nullptr;
-    DWORD pid_ = 0, thread_ = 0;
+    DWORD pid_ = 0, rootThread_ = 0, editThread_ = 0;
     DWORD_PTR length_ = 0, caret_ = 0;
     HWINEVENTHOOK changes_ = nullptr, destroy_ = nullptr;
     bool invalid_ = false, bound_ = false;
@@ -84,13 +86,15 @@ private:
     }
 
     HWINEVENTHOOK watch(DWORD event) const {
-        return SetWinEventHook(event, event, nullptr, changed, pid_, thread_, WINEVENT_OUTOFCONTEXT);
+        // 记事本的顶层窗口和编辑框可以分属不同线程，销毁事件需同时覆盖两者。
+        return SetWinEventHook(event, event, nullptr, changed, pid_,
+                               event == EVENT_OBJECT_DESTROY ? 0 : editThread_, WINEVENT_OUTOFCONTEXT);
     }
 
     HWND focused() const {
         GUITHREADINFO info{};
         info.cbSize = sizeof(info);
-        return GetGUIThreadInfo(thread_, &info) && info.hwndActive == root_ ? info.hwndFocus : nullptr;
+        return GetGUIThreadInfo(rootThread_, &info) && info.hwndActive == root_ ? info.hwndFocus : nullptr;
     }
 
     bool query(UINT message, DWORD_PTR& result) const {
@@ -102,12 +106,13 @@ private:
         wchar_t name[64]{};
         DWORD_PTR password = 0;
         const auto style = GetWindowLongPtrW(edit_, GWL_STYLE);
-        return GetWindowThreadProcessId(edit_, &pid) == thread_ && pid == pid_
+        return GetWindowThreadProcessId(root_, &pid) == rootThread_ && pid == pid_
+            && GetWindowThreadProcessId(edit_, &pid) == editThread_ && pid == pid_
             && GetAncestor(edit_, GA_ROOT) == root_ && IsWindowVisible(edit_)
             && IsWindowEnabled(root_) && IsWindowEnabled(edit_) && !IsIconic(root_)
             && GetClassNameW(edit_, name, 64)
             && (!_wcsicmp(name, L"Edit") || !_wcsicmp(name, L"RichEdit20W")
-                || !_wcsicmp(name, L"RichEdit50W"))
+                || !_wcsicmp(name, L"RichEdit50W") || !_wcsicmp(name, L"RichEditD2DPT"))
             && style && !(style & (ES_PASSWORD | ES_READONLY | ES_NUMBER))
             && query(EM_GETPASSWORDCHAR, password) && !password;
     }

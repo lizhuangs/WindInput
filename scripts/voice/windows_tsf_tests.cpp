@@ -52,6 +52,23 @@ bool packetLimits() {
     return !packet->confirm(L"late") && !packet->length;
 }
 
+// 即使允许顶层窗口由另一个线程管理，也只能写回原进程、原编辑线程和原控件。
+bool packetTarget(HWND root, HWND edit) {
+    auto packet = std::make_unique<Packet>();
+    packet->root = HandleToULong(root);
+    packet->focus = HandleToULong(edit);
+    packet->tid = GetWindowThreadProcessId(edit, &packet->pid);
+    if (!packet->matches()) return false;
+    ++packet->pid;
+    if (packet->matches()) return false;
+    --packet->pid;
+    packet->tid = 0;
+    if (packet->matches()) return false;
+    packet->tid = GetWindowThreadProcessId(edit, nullptr);
+    packet->focus = packet->root;
+    return !packet->matches();
+}
+
 bool exercise(HWND root, HWND edit, ITfThreadMgr* manager, TfClientId client,
               const std::wstring& exe, Case test) {
     SetForegroundWindow(root);
@@ -82,6 +99,10 @@ bool exercise(HWND root, HWND edit, ITfThreadMgr* manager, TfClientId client,
             }
         }
         if (!launched && GetTickCount64() - start > 150 && GetForegroundWindow() == root) {
+            if (!packetTarget(root, edit)) {
+                session.detach();
+                return false;
+            }
             launched = true;
             std::thread senderThread([&] { session.launch(exe); });
             senderThread.join();

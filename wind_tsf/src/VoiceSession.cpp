@@ -72,7 +72,11 @@ public:
     }
 
     void focus(ITfDocumentMgr* doc) {
-        if (doc != document_ && (doc || phase_ != Waiting)) cancel();
+        if (doc == document_) return;
+        // Chromium 归还前台时会经过临时文档。只有确认中的切换可等待最终校验，
+        // 原文档仍受编辑监听保护，申请写锁前和锁内都必须重新匹配原目标。
+        if (phase_ == Waiting && (!doc || channel_->packet->state == Packet::Returning)) return;
+        cancel();
     }
 
     STDMETHODIMP OnEndEdit(ITfContext* context, TfEditCookie, ITfEditRecord* record) override {
