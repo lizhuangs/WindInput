@@ -1,0 +1,16 @@
+[package]
+name = "wind-voice-asr"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+opus = "0.4"
+prost = "0.14"
+# 为 tungstenite 的 rustls 连接选择与同步客户端一致的加密实现。
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde_json = { workspace = true }
+tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
+uuid = { workspace = true }
+
+[lints]
+workspace = true

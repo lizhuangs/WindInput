@@ -9,6 +9,7 @@
 namespace windlinux {
 
 enum class VoiceRequest { Listen, Stop, Cancel };
+enum class VoiceMode { Bridge, Native };
 
 struct VoiceTimeouts {
     std::chrono::milliseconds startup{45000};
@@ -18,6 +19,7 @@ struct VoiceTimeouts {
 
 /// 以绝对路径启动宿主。失败、取消和超时均返回空串，ready 在工作线程调用。
 std::string runVoice(const std::string& helper, const std::atomic<VoiceRequest>& request,
-                     const std::function<void()>& ready, VoiceTimeouts timeouts = {});
+                     const std::function<void()>& ready, VoiceTimeouts timeouts = {},
+                     VoiceMode mode = VoiceMode::Bridge);
 
 } // namespace windlinux

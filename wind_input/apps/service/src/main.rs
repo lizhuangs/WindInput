@@ -117,10 +117,18 @@ fn attach_parent_console() {
     }
 }
 
+#[cfg(any(windows, target_os = "linux"))]
+mod voice_native;
+
 fn main() {
     // CLI 子命令（config/schema/...）：在服务启动前拦截，处理完即退出。
     // 注意保持在单例检查之前——CLI 进程不该被「另一实例已运行」挡掉。
     let cli_args: Vec<String> = std::env::args().collect();
+    // 听写子进程不启动服务或日志系统，避免网络调试日志记录请求头。
+    #[cfg(any(windows, target_os = "linux"))]
+    if cli_args.get(1).is_some_and(|arg| arg == "--voice-native") {
+        std::process::exit(i32::from(!voice_native::run(&cli_args[2..])));
+    }
     // 由 relaunch_self 在重启路径下附加，标记「此次启动是手动重启后的新进程」而非
     // 开机首启/CLI 离线启动——service-ready 后据此决定是否弹「服务已重启」提示。
     let restarted = cli_args.iter().any(|a| a == "--restarted");

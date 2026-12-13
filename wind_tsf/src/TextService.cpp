@@ -4494,15 +4494,24 @@ BOOL CTextService::_InitIPCClient()
     // 靠相对路径找数据文件的程序会找不到自己的数据。
     _pIPCClient->SetShellExecCallback([pThis](const std::wstring& target, const std::wstring& params, const std::wstring& dir, const std::wstring& verb, const std::wstring& show) {
         // 专用参数只接受安装根目录下的宿主，未匹配时不搜索 PATH 或降级上屏。
-        if (params == L"--wind-tsf" && target.substr(target.find_last_of(L"/\\") + 1) == L"wind_voice.exe")
+        constexpr std::wstring_view prefix = L"--voice-native ";
+        const bool native = params.rfind(prefix, 0) == 0;
+        if (native || params == L"--wind-tsf")
         {
+            DWORD trigger = 0;
+            if (native) {
+                const auto key = params.substr(prefix.size());
+                if (key.empty() || key.size() > 3 || key.find_first_not_of(L"0123456789") != std::wstring::npos) return;
+                trigger = wcstoul(key.c_str(), nullptr, 10);
+                if (!trigger || trigger > 255) return;
+            }
             WCHAR root[MAX_PATH]{};
             if (verb.empty() && show.empty() && WindResolveInstallRoot(root, MAX_PATH))
             {
                 std::wstring path = target;
                 std::replace(path.begin(), path.end(), L'/', L'\\');
-                std::wstring exe = std::wstring(root) + L"\\wind_voice.exe";
-                if (!_wcsicmp(path.c_str(), exe.c_str())) pThis->_voice.launch(exe);
+                std::wstring exe = std::wstring(root) + L"\\" + (native ? WIND_SERVICE_EXE : L"wind_voice.exe");
+                if (!_wcsicmp(path.c_str(), exe.c_str())) pThis->_voice.launch(exe, trigger);
             }
             return;
         }

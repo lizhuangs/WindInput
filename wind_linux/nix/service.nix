@@ -11,6 +11,8 @@
 {
   lib,
   makeBinaryWrapper,
+  cmake,
+  pulseaudio,
   rustPlatform,
   fontconfig,
   version,
@@ -40,7 +42,10 @@ rustPlatform.buildRustPackage {
   # RUNPATH，但紧随的 stdenv `patchelf --shrink-rpath` 会把它当「未使用」条目剪掉（ELF 里没有
   # NEEDED 引用它），结果 dlopen 仍失败。改用 wrapper 注入 LD_LIBRARY_PATH，并让 buildInputs
   # 把 lib 输出带进闭包。
-  nativeBuildInputs = [ makeBinaryWrapper ];
+  # opusic-sys 的构建脚本自行调用 CMake。
+  nativeBuildInputs = [ makeBinaryWrapper cmake ];
+  dontUseCmakeConfigure = true;
+  env.WIND_PAREC = "${lib.getBin pulseaudio}/bin/parec";
   buildInputs = [ (lib.getLib fontconfig) ];
 
   postInstall = ''

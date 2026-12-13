@@ -33,6 +33,7 @@ struct ModeStatus {
     std::optional<bool> capsLock;
     /// 完整热键表中没有听写键时为 0，增量状态不改变绑定。
     std::optional<uint32_t> voiceShortcut;
+    bool nativeVoice = false;
     /// 服务端算好的模式主字（`mode_icon_label`：有效中文取方案标签、大写锁定取 `[ui.labels]
     /// caps_lock`、英文取 `english`），同样只在完整状态帧里有。
     std::optional<std::string> label;
@@ -68,7 +69,8 @@ public:
     bool chinese() const { return chinese_.value_or(true); }
     bool capsLock() const { return caps_; }
     uint32_t voiceShortcut() const { return voiceShortcut_; }
-    void clearVoiceShortcut() { voiceShortcut_ = 0; }
+    bool nativeVoice() const { return nativeVoice_; }
+    void clearVoiceShortcut() { voiceShortcut_ = 0; nativeVoice_ = false; }
 
     /// 托盘 / 面板图标名：运行时图标（`dynamicIconName`）在就用它，否则种子（`seedIconName`）；
     /// 未知时为空，Fcitx5 据此退回条目图标。
@@ -99,6 +101,7 @@ private:
     std::optional<bool> chinese_;
     bool caps_ = false;
     uint32_t voiceShortcut_ = 0;
+    bool nativeVoice_ = false;
     /// 按状态分存的标签：本端大写锁定翻转时不必等服务端再发一帧就能给出对的字；
     /// 且大写锁定 / 英文态下服务端发的是 caps / english 标签，不能拿它覆盖方案标签。
     std::string schemaLabel_ = "中";

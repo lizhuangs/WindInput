@@ -319,7 +319,13 @@ impl ConfigBundle {
         let voice_helper = if config.keys.voice_enabled {
             std::env::current_exe()
                 .ok()
-                .map(|exe| exe.with_file_name("wind_voice.exe"))
+                .map(|exe| {
+                    if config.keys.voice_mode == "native" {
+                        exe
+                    } else {
+                        exe.with_file_name("wind_voice.exe")
+                    }
+                })
                 .filter(|path| path.is_file())
                 .and_then(|path| path.into_os_string().into_string().ok())
         } else {
@@ -336,7 +342,9 @@ impl ConfigBundle {
             #[cfg(all(target_os = "linux", feature = "desktop-ui"))]
             {
                 // Fcitx5 在本地处理按下、松开和取消。用状态帧的保留位标记，不在服务端吞键。
-                entry.tsf_hash = entry.match_hash | 0x0800_0000;
+                let native = config.keys.voice_mode == "native";
+                entry.tsf_hash =
+                    entry.match_hash | 0x0800_0000 | if native { 0x0400_0000 } else { 0 };
                 entry.action.clear();
                 true
             }

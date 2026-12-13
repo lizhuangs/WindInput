@@ -60,8 +60,18 @@ public:
         InterlockedExchange(&channel_->packet->state, Packet::Cancelled);
     }
 
-    bool poll() {
+    bool poll(bool stop) {
         if (phase_ == Done || expired()) return false;
+        if (channel_->trigger && phase_ == Waiting) {
+            if (!channel_->packet->matches() || (GetAsyncKeyState(VK_ESCAPE) & 0x8000)) return false;
+            // 首次松开主键后才接受结束请求，防止长按自动重复。
+            if (stop && released_) {
+                auto& state = channel_->packet->state;
+                if (state == Packet::Bound) return false;
+                InterlockedCompareExchange(&state, Packet::Stopping, Packet::Recording);
+            }
+            if (!(GetAsyncKeyState(channel_->trigger) & 0x8000)) released_ = true;
+        }
         if (phase_ == Waiting && WaitForSingleObject(channel_->process, 0) != WAIT_TIMEOUT) {
             if (!channel_->succeeded() || !valid()) return false;
             phase_ = Writing;
@@ -75,7 +85,8 @@ public:
         if (doc == document_) return;
         // Chromium 归还前台时会经过临时文档。只有确认中的切换可等待最终校验，
         // 原文档仍受编辑监听保护，申请写锁前和锁内都必须重新匹配原目标。
-        if (phase_ == Waiting && (!doc || channel_->packet->state == Packet::Returning)) return;
+        if (!channel_->trigger && phase_ == Waiting
+            && (!doc || channel_->packet->state == Packet::Returning)) return;
         cancel();
     }
 
@@ -174,6 +185,7 @@ private:
     ITfRange* caret_ = nullptr;
     ITfSource* source_ = nullptr;
     DWORD sink_ = TF_INVALID_COOKIE;
+    bool released_ = false;
     ULONGLONG deadline_ = GetTickCount64() + 4000;
 };
 
@@ -189,16 +201,17 @@ void Session::detach() {
     pending_.reset();
 }
 
-void Session::launch(const std::wstring& path) {
+void Session::launch(const std::wstring& path, DWORD nativeKey) {
     HWND window;
     const unsigned generation = generation_.load();
     {
         std::lock_guard<std::mutex> guard(lock_);
+        if (busy_ && nativeKey) stopRequested_ = true;
         if (!window_ || pending_ || busy_) return;
         window = window_;
     }
     auto channel = std::make_unique<Channel>();
-    if (!channel->launch(path, GetWindowThreadProcessId(window, nullptr))) return;
+    if (!channel->launch(path, GetWindowThreadProcessId(window, nullptr), nativeKey)) return;
     std::lock_guard<std::mutex> guard(lock_);
     if (window == window_ && generation == generation_ && !busy_ && !pending_
         && PostMessageW(window, startMessage, 0, 0)) {
@@ -215,6 +228,7 @@ void Session::start(ITfThreadMgr* manager, TfClientId client, Eligible eligible,
         if (!pending_ || busy_) return;
         channel = std::move(pending_);
         if (!manager || pendingGeneration_ != generation_ || !SetTimer(window_, timer, 80, nullptr)) return;
+        stopRequested_ = false;
         busy_ = true;
     }
     auto* edit = new Edit(std::move(channel), manager, client, std::move(eligible), insertFlags);
@@ -228,7 +242,7 @@ void Session::poll() {
     auto* edit = edit_;
     if (!edit) return;
     edit->AddRef();
-    if (!edit->poll() && edit == edit_) cancel();
+    if (!edit->poll(stopRequested_.exchange(false)) && edit == edit_) cancel();
     edit->Release();
 }
 

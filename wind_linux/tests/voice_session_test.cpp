@@ -44,9 +44,16 @@ static int mock(const std::string& mode)
     return mode == "fail" ? 3 : 0;
 }
 
-int main()
+int main(int argc, char** argv)
 {
     if (auto* mode = std::getenv("WIND_VOICE_TEST_CHILD")) {
+        if (std::string(mode) == "native") {
+            if (argc != 2 || std::string(argv[1]) != "--voice-native") {
+                return 3;
+            }
+        } else if (argc != 1) {
+            return 3;
+        }
         return mock(mode);
     }
     std::atomic<VoiceRequest> request{VoiceRequest::Listen};
@@ -57,13 +64,15 @@ int main()
         auto result = runVoice("/proc/self/exe", request, [&]() {
             ++calls;
             request = action;
-        }, {300ms, 100ms, 200ms});
+        }, {300ms, 100ms, 200ms}, std::string(mode) == "native" ? VoiceMode::Native : VoiceMode::Bridge);
         CHECK(calls <= 1);
         return result;
     };
 
     testharness::g_case = "仅接收停止后同一进程成功返回的单条文本";
     CHECK(run("ok") == "清风🌿");
+    CHECK(run("native") == "清风🌿");
+    CHECK(run("native", VoiceRequest::Cancel).empty());
     for (auto mode : {"silent", "early", "hang", "long", "duplicate", "empty", "fail", "controls", "delete"}) {
         CHECK(run(mode).empty());
     }

@@ -161,8 +161,10 @@ private:
     void armKeyHoldExpiry();
 
     bool voiceKey(fcitx::KeyEvent& event, int code);
+    bool startVoiceWorker(fcitx::InputContext* ic, bool native);
     void cancelVoice();
     void voiceStatus(const char* message);
+    void voiceError(const char* message);
     bool voiceTargetValid();
     void finishVoice(std::string text);
 
@@ -198,6 +200,7 @@ private:
     fcitx::TrackableObjectReference<fcitx::InputContext> voiceIC_;
     std::optional<std::pair<unsigned, size_t>> voicePosition_;
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> voiceWatch_;
+    std::unique_ptr<fcitx::EventSourceTime> voiceErrorTimer_;
     std::unique_ptr<fcitx::EventSourceTime> holdTimer_;
     std::unique_ptr<PushClient> push_;
     ShmFrameReader shm_;

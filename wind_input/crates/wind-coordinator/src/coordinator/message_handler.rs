@@ -1331,8 +1331,14 @@ impl MessageHandler for Coordinator {
                 .store(true, std::sync::atomic::Ordering::Relaxed);
             #[cfg(all(windows, feature = "desktop-ui"))]
             if action == "voice_input" {
-                if let Some(helper) = &self.rt().voice_helper {
-                    self.push_shell_exec(helper, "--wind-tsf", "", "", "");
+                let rt = self.rt();
+                if let Some(helper) = &rt.voice_helper {
+                    if rt.config.keys.voice_mode == "native" {
+                        let arg = format!("--voice-native {}", data.key_code);
+                        self.push_shell_exec(helper, &arg, "", "", "");
+                    } else {
+                        self.push_shell_exec(helper, "--wind-tsf", "", "", "");
+                    }
                 }
                 return KeyAction::Consumed;
             }

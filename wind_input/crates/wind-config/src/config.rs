@@ -4989,7 +4989,7 @@ pub struct KeysConfig {
     /// 允许当前输入法启动豆包听写。
     #[serde(default)]
     pub voice_enabled: bool,
-    /// bridge 通过豆包输入法听写，native 直接调用语音识别服务。
+    /// bridge 通过豆包输入法听写，native 使用豆包输入法语音协议。
     #[serde(default = "default_voice_mode")]
     pub voice_mode: String,
     /// 听写入口组合键，关闭听写时保留。

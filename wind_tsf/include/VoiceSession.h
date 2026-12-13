@@ -18,7 +18,7 @@ public:
     static constexpr UINT_PTR timer = 0xC404;
     void attach(HWND window);
     void detach();
-    void launch(const std::wstring& path);
+    void launch(const std::wstring& path, DWORD nativeKey = 0);
     void start(ITfThreadMgr* manager, TfClientId client, Eligible eligible,
                DWORD insertFlags = 0);
     void poll();
@@ -34,5 +34,6 @@ private:
     unsigned pendingGeneration_ = 0;
     Edit* edit_ = nullptr;
     bool busy_ = false;
+    std::atomic<bool> stopRequested_{false};
 };
 } // namespace wind::voice

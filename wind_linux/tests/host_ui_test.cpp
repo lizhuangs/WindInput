@@ -93,11 +93,25 @@ int main()
         putU32(frame.payload, 0x08030077u);
         mode.update(frame);
         CHECK(mode.voiceShortcut() == 0x00030077u);
+        CHECK(!mode.nativeVoice());
+        frame.payload[15] = 0x0c;
+        mode.update(frame);
+        CHECK(mode.voiceShortcut() == 0x00030077u);
+        CHECK(mode.nativeVoice());
         mode.update(modePush(STATUS_CHINESE_MODE));
         mode.update(statusFrame(CMD_STATE_PUSH, 0, "中"));
         CHECK(mode.voiceShortcut() == 0x00030077u);
+        CHECK(mode.nativeVoice());
         mode.update(statusFrame(CMD_STATUS_UPDATE, 0, "", 2));
         CHECK(mode.voiceShortcut() == 0);
+        CHECK(!mode.nativeVoice());
+        mode.update(frame);
+        mode.clearVoiceShortcut();
+        CHECK(mode.voiceShortcut() == 0 && !mode.nativeVoice());
+        // 原生标志不能单独把其它功能的快捷键变成听写键。
+        frame.payload[15] = 0x04;
+        mode.update(frame);
+        CHECK(mode.voiceShortcut() == 0 && !mode.nativeVoice());
     }
     CASE("四种状态帧都以 flags 开头，按 STATUS_CHINESE_MODE 取模式");
     for (uint16_t cmd : {CMD_MODE_PUSH, CMD_STATUS_UPDATE, CMD_STATE_PUSH, CMD_ACTIVATION_STATUS_PUSH}) {

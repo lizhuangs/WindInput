@@ -69,6 +69,7 @@ std::optional<ModeStatus> modeStatusOf(const Frame& frame)
                 m.capsLock = (*flags & STATUS_CAPS_LOCK) != 0;
                 // 与 ConfigBundle::build 的 Linux 状态帧约定一致，低 20 位是修饰键和 VK。
                 constexpr uint32_t voiceFlag = 0x08000000u;
+                constexpr uint32_t nativeFlag = 0x04000000u;
                 // STATE_PUSH 的两个计数恒为零，不代表用户清除了绑定。
                 if (frame.cmd != CMD_STATE_PUSH) {
                     m.voiceShortcut = 0;
@@ -76,8 +77,9 @@ std::optional<ModeStatus> modeStatusOf(const Frame& frame)
                 for (uint32_t i = 0; i < down && m.voiceShortcut.has_value(); ++i) {
                     uint32_t hash = 0;
                     std::memcpy(&hash, p.data() + 12 + i * 4, 4);
-                    if ((hash & 0xfff00000u) == voiceFlag) {
+                    if ((hash & 0xfff00000u & ~nativeFlag) == voiceFlag) {
                         m.voiceShortcut = hash & 0x000fffffu;
+                        m.nativeVoice = (hash & nativeFlag) != 0;
                         break;
                     }
                 }
@@ -109,6 +111,7 @@ bool ModeIndicator::update(const Frame& frame)
     chinese_ = st->chinese;
     if (st->voiceShortcut) {
         voiceShortcut_ = *st->voiceShortcut;
+        nativeVoice_ = st->nativeVoice;
     }
     if (st->capsLock) {
         caps_ = *st->capsLock;

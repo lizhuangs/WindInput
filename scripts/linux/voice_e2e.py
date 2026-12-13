@@ -63,10 +63,10 @@ async def run():
     writer = await asyncio.wait_for(connected, timeout=5)
     server.close()
 
-    async def configure(vk):
+    async def configure(vk, *, native=False):
         payload = struct.pack("<III", 1, int(bool(vk)), 0)
         if vk:
-            payload += struct.pack("<I", 0x08030000 | vk)
+            payload += struct.pack("<I", (0x0C030000 if native else 0x08030000) | vk)
         writer.write(struct.pack("<HHI", 0x1001, 0x020C, len(payload)) + payload)
         await writer.drain()
         await asyncio.sleep(0.2)
@@ -94,8 +94,38 @@ async def run():
     if wav := os.environ.get("WIND_SYNTHETIC_WAV"):
         await synthetic(context, shortcut, wav)
         return
-    # 宿主暂不发送 ready，启动阶段第二次按键必须发 cancel。
     work = Path(os.environ["W"])
+
+    async def wait_ready():
+        async with asyncio.timeout(4):
+            while not (work / "ready").exists():
+                await asyncio.sleep(0.05)
+        (work / "ready").unlink()
+        await asyncio.sleep(0.1)
+
+    await configure(0x77, native=True)
+    await shortcut(True)
+    await wait_ready()
+    assert not context.commits
+    await shortcut()
+    async with asyncio.timeout(3):
+        while not context.commits:
+            await asyncio.sleep(0.1)
+    assert context.commits == ["清风原生"]
+    context.commits.clear()
+    # 同一快捷键切回桥接模式，必须撤销进行中的原生会话。
+    await shortcut()
+    await wait_ready()
+    await configure(0x77)
+    async with asyncio.timeout(3):
+        while not (work / "native-cancelled").exists():
+            await asyncio.sleep(0.05)
+    assert not context.commits
+    if not os.environ.get("WIND_INPUT_VOICE"):
+        await unbound()
+        print("voice_native_e2e=passed")
+        return
+    # 宿主暂不发送 ready，启动阶段第二次按键必须发 cancel。
     (work / "starting").touch()
     await shortcut()
     async with asyncio.timeout(3):
@@ -104,6 +134,7 @@ async def run():
     await shortcut()
     assert (work / "cancelled").exists() and not context.commits
     await shortcut(True)
+    await wait_ready()
     assert not context.commits
     await shortcut()
     for _ in range(30):
@@ -140,7 +171,15 @@ async def run():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--fixture"]:
+    if sys.argv[1:] == ["--native-fixture"]:
+        print("ready", flush=True)
+        (Path(os.environ["W"]) / "ready").touch()
+        command = sys.stdin.readline()
+        if command == "stop\n":
+            sys.stdout.write("final 清风原生")
+        elif command == "cancel\n":
+            (Path(os.environ["W"]) / "native-cancelled").touch()
+    elif sys.argv[1:] == ["--fixture"]:
         work = Path(os.environ["W"])
         if (work / "starting").exists():
             (work / "starting").unlink()
@@ -149,6 +188,7 @@ if __name__ == "__main__":
                 (work / "cancelled").touch()
             sys.exit(0)
         print("ready", flush=True)
+        (work / "ready").touch()
         if sys.stdin.readline() == "stop\n":
             sys.stdout.write("final 清风语音")
     elif sys.argv[1:] == ["--private-bus"]:

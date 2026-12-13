@@ -279,14 +279,14 @@ WindEngine::WindEngine(fcitx::Instance* instance) : instance_(instance)
     dispatcher_.attach(&instance_->eventLoop());
     if (auto path = std::getenv("WIND_INPUT_VOICE"); path && *path == '/') {
         voiceHelper_ = path;
-        voiceWatch_ = instance_->watchEvent(
-            fcitx::EventType::InputContextSurroundingTextUpdated, fcitx::EventWatcherPhase::Default,
-            [this](fcitx::Event&) {
-                if (voiceWorker_.joinable() && !voiceTargetValid()) {
-                    cancelVoice();
-                }
-            });
     }
+    voiceWatch_ = instance_->watchEvent(
+        fcitx::EventType::InputContextSurroundingTextUpdated, fcitx::EventWatcherPhase::Default,
+        [this](fcitx::Event&) {
+            if (voiceWorker_.joinable() && !voiceTargetValid()) {
+                cancelVoice();
+            }
+        });
     keyHoldTimeoutMs_ = keyHoldTimeoutMs(std::getenv("WIND_KEY_HOLD_TIMEOUT_MS"));
     // 托盘运行时图标的目录要赶在各 UI 模块构建图标主题之前就在（见 HostUi.h ensureIconDirs）。
     if (!ensureIconDirs(userHicolorDir())) {
@@ -877,10 +877,11 @@ bool WindEngine::applyResponse(fcitx::InputContext* ic, const Frame& resp, bool 
 void WindEngine::noteMode(const Frame& frame)
 {
     const auto previous = mode_.voiceShortcut();
+    const bool native = mode_.nativeVoice();
     if (mode_.update(frame)) {
         refreshModeIcon();
     }
-    if (previous != mode_.voiceShortcut()) {
+    if (previous != mode_.voiceShortcut() || native != mode_.nativeVoice()) {
         cancelVoice();
     }
 }
@@ -1099,7 +1100,7 @@ void WindEngine::keyEvent(const fcitx::InputMethodEntry&, fcitx::KeyEvent& event
     uint32_t sym = uint32_t(key.sym());
     uint32_t states = uint32_t(key.states());
     int code = key.code() != 0 ? key.code() : -int(sym); // 无硬件键码（DBus 合成）时退到 keysym
-    if (!voiceHelper_.empty() && voiceKey(event, code)) {
+    if ((voiceHeld_ || mode_.nativeVoice() || !voiceHelper_.empty()) && voiceKey(event, code)) {
         event.filterAndAccept();
         return;
     }
@@ -1292,7 +1293,7 @@ void WindEngine::onPushFrame(Frame frame)
                 if (fcitx::InputContext* ic = focusedIC(); ic && reconnect()) {
                     sendFocusGained(ic);
                 }
-            } else if (!voiceHelper_.empty()) {
+            } else {
                 // 首次聚焦可能早于推送连接，补取包含听写快捷键的激活状态。
                 if (auto* ic = focusedIC(); ic && ensureConnected()) {
                     sendFocusGained(ic);

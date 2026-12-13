@@ -1,6 +1,7 @@
 #pragma once
 
 #include <windows.h>
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -8,7 +9,7 @@
 namespace wind::voice {
 // x86 宿主和 x64 辅助进程共享，布局不能含指针或随位数变化的类型。
 struct Packet {
-    enum : LONG { Pending, Bound, Confirmed, Cancelled, Returning };
+    enum : LONG { Pending, Bound, Confirmed, Cancelled, Returning, Recording, Stopping };
     volatile LONG state;
     DWORD root, focus, pid, tid;
     DWORD length;
@@ -67,7 +68,8 @@ public:
     }
 
     // 仅在异步读线程启动。子进程只能继承本次匿名映射，须等原文档绑定后才能展示窗口。
-    bool launch(const std::wstring& exe, DWORD thread) {
+    bool launch(const std::wstring& exe, DWORD thread, DWORD nativeKey = 0) {
+        trigger = nativeKey;
         GUITHREADINFO info{};
         info.cbSize = sizeof(info);
         if (packet || !GetGUIThreadInfo(thread, &info) || !info.hwndFocus) return false;
@@ -93,18 +95,19 @@ public:
         return process && WaitForSingleObject(process, 0) == WAIT_OBJECT_0
             && GetExitCodeProcess(process, &exit) && exit == 0
             && packet->state == Packet::Confirmed && packet->length && packet->length < 65536
-            && !wmemchr(packet->text, 0, packet->length)
-            && !wmemchr(packet->text, L'\r', packet->length)
-            && !wmemchr(packet->text, L'\n', packet->length);
+            && std::none_of(packet->text, packet->text + packet->length,
+                            [](wchar_t c) { return c < 32 || c == 127; });
     }
 
     Packet* packet = nullptr;
+    DWORD trigger = 0;
     HANDLE process = nullptr;
     const ULONGLONG started = GetTickCount64();
 
 private:
     bool spawn(const std::wstring& exe, HANDLE map) {
-        std::wstring args = L"\"" + exe + L"\" --tsf-child " + std::to_wstring(HandleToULong(map));
+        std::wstring args = L"\"" + exe + (trigger ? L"\" --voice-native --tsf-map " : L"\" --tsf-child ")
+            + std::to_wstring(HandleToULong(map));
         SIZE_T size = 0;
         InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
         std::vector<BYTE> storage(size);

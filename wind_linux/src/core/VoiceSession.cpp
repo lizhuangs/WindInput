@@ -31,7 +31,7 @@ public:
         }
     }
 
-    bool launch(const std::string& path)
+    bool launch(const std::string& path, VoiceMode mode)
     {
         int pair[2];
         if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) < 0) {
@@ -44,7 +44,9 @@ public:
             close(child);
             return false;
         }
-        char* args[] = {const_cast<char*>(path.c_str()), nullptr};
+        char native[] = "--voice-native";
+        char* args[] = {const_cast<char*>(path.c_str()),
+                        mode == VoiceMode::Native ? native : nullptr, nullptr};
         pid_t id = -1;
         posix_spawnattr_t attr;
         if (posix_spawnattr_init(&attr) != 0) {
@@ -100,11 +102,11 @@ private:
 } // namespace
 
 std::string runVoice(const std::string& helper, const std::atomic<VoiceRequest>& request,
-                     const std::function<void()>& ready, VoiceTimeouts timeouts)
+                     const std::function<void()>& ready, VoiceTimeouts timeouts, VoiceMode mode)
 {
     Helper child;
     if (helper.empty() || helper.front() != '/' || helper.find('\0') != std::string::npos
-        || request.load() != VoiceRequest::Listen || !child.launch(helper)) {
+        || request.load() != VoiceRequest::Listen || !child.launch(helper, mode)) {
         return {};
     }
     enum class State { Starting, Listening, Finishing };

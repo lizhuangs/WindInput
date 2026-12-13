@@ -39,7 +39,26 @@ LRESULT CALLBACK frame(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-enum Case { Normal, Moved, Cancelled, Blocked, ChangedDocument, Stale, Demo };
+enum Case { Normal, Moved, Cancelled, Blocked, ChangedDocument, Stale, Native, NativeBlur, Demo };
+
+// 原生子进程全程不接管焦点，必须收到第二次触发才能交付。
+int nativeSender(const wchar_t* id) {
+    HANDLE map = ULongToHandle(wcstoul(id, nullptr, 10));
+    auto* packet = static_cast<Packet*>(MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, sizeof(Packet)));
+    CloseHandle(map);
+    if (!packet) return 1;
+    for (int i = 0; i < 300 && packet->state == Packet::Pending; ++i) Sleep(10);
+    InterlockedCompareExchange(&packet->state, Packet::Recording, Packet::Bound);
+    for (int i = 0; i < 300 && packet->state == Packet::Recording; ++i) Sleep(10);
+    bool ok = packet->state == Packet::Stopping && packet->matches();
+    if (ok) {
+        packet->length = 2;
+        memcpy(packet->text, L"测试", 2 * sizeof(wchar_t));
+        InterlockedExchange(&packet->state, Packet::Confirmed);
+    }
+    UnmapViewOfFile(packet);
+    return ok ? 0 : 2;
+}
 
 // 只接受本次会话的一份单行文本，无效输入不得触发前台恢复。
 bool packetLimits() {
@@ -79,6 +98,8 @@ bool exercise(HWND root, HWND edit, ITfThreadMgr* manager, TfClientId client,
     session.attach(root);
     const auto start = GetTickCount64();
     bool launched = false, away = false, returned = false, dispatched = false;
+    const bool native = test == Native || test == NativeBlur;
+    bool stopped = false;
     int checks = 0;
     MSG msg{};
     ULONGLONG restored = 0;
@@ -104,9 +125,15 @@ bool exercise(HWND root, HWND edit, ITfThreadMgr* manager, TfClientId client,
                 return false;
             }
             launched = true;
-            std::thread senderThread([&] { session.launch(exe); });
+            std::thread senderThread([&] { session.launch(exe, native ? VK_F8 : 0); });
             senderThread.join();
         }
+        if (native && !stopped && dispatched && GetTickCount64() - start > 750) {
+            stopped = true;
+            if (test == NativeBlur) session.threadBlur();
+            session.launch(exe, VK_F8);
+        }
+        if (native && stopped && GetTickCount64() - start > 1600) break;
         if (launched && !away && GetForegroundWindow() && GetForegroundWindow() != root) {
             away = true;
             session.threadBlur();
@@ -134,8 +161,9 @@ bool exercise(HWND root, HWND edit, ITfThreadMgr* manager, TfClientId client,
     const int length = GetWindowTextLengthW(edit);
     const bool verified = test == Demo
         ? length > 2 && length < 32 && value[0] == L'A' && value[length - 1] == L'B'
-        : !wcscmp(value, test == Normal ? L"A测试B" : L"AB");
-    const bool ok = verified && dispatched && (test == Stale ? !away && !checks : returned && checks > 0);
+        : !wcscmp(value, test == Normal || test == Native ? L"A测试B" : L"AB");
+    const bool ok = verified && dispatched && (native ? !away && stopped && checks > 0
+        : test == Stale ? !away && !checks : returned && checks > 0);
     std::printf("case=%d checks=%d away=%d returned=%d passed=%d\n", test, checks, away, returned, ok);
     return ok;
 }
@@ -161,7 +189,7 @@ bool run(ITfThreadMgr* manager, TfClientId client, bool demo) {
         host.resize(host.rfind(L'\\') + 1);
         ok = exercise(root, edit, manager, client, host + L"wind_voice.exe", Demo);
     } else {
-        for (int i = Normal; ok && i <= Stale; ++i)
+        for (int i = Normal; ok && i <= NativeBlur; ++i)
             ok = exercise(root, edit, manager, client, exe, Case(i));
     }
     DestroyWindow(root);
@@ -170,6 +198,8 @@ bool run(ITfThreadMgr* manager, TfClientId client, bool demo) {
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
+    if (argc == 4 && !wcscmp(argv[1], L"--voice-native") && !wcscmp(argv[2], L"--tsf-map"))
+        return nativeSender(argv[3]);
     if (argc == 3 && !wcscmp(argv[1], L"--tsf-child")) return sender(argv[2]);
     if (!packetLimits() || FAILED(OleInitialize(nullptr))) return 1;
     ITfThreadMgr* manager = nullptr;

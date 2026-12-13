@@ -14,18 +14,22 @@ export WIND_INPUT_RUNTIME_DIR="$W/run/WindInput"
 export FCITX_ADDON_DIRS="$build:$(pkg-config --variable=libdir Fcitx5Core)/fcitx5"
 export FCITX_DATA_DIRS="$build/share/fcitx5:$(pkg-config --variable=prefix Fcitx5Core)/share/fcitx5"
 export PYTHONDONTWRITEBYTECODE=1
-unset WIND_INPUT_VOICE_KEY PYTHONOPTIMIZE
+unset WIND_INPUT_VOICE_KEY WIND_VOICE_SESSION PYTHONOPTIMIZE
 unset DISPLAY WAYLAND_DISPLAY
 export WIND_INPUT_VOICE="$W/host" WIND_INPUT_SERVICE="$W/no-service"
 export WIND_SYNTHETIC_WAV="" TEST_TIMEOUT=25
-if [ "$#" -eq 1 ]; then
+if [ "$#" -eq 1 ] || { [ "$#" -eq 2 ] && [ "$2" = "--native-only" ]; }; then
     printf '#!/bin/sh\nexec python3 "$REP/scripts/linux/voice_e2e.py" --fixture\n' >"$W/host"
+    export WIND_INPUT_SERVICE="$W/service" WIND_VOICE_SESSION=offline-fixture
+    printf '#!/bin/sh\n[ "$#" -eq 1 ] && [ "$1" = "--voice-native" ] || exit 1\nexec python3 "$REP/scripts/linux/voice_e2e.py" --native-fixture\n' >"$W/service"
+    chmod 700 "$W/service"
+    if [ "$#" -eq 2 ]; then unset WIND_INPUT_VOICE; fi
 elif [ "$#" -eq 3 ] && [ "$2" = "--allow-online-synthetic" ] && [ "$$" -eq 1 ]; then
     export WIND_SYNTHETIC_WAV="$(realpath "$3")" TEST_TIMEOUT=120
     test -s "$WIND_SYNTHETIC_WAV"
     printf '#!/bin/sh\nexec python3 "$REP/scripts/voice/linux_voice.py"\n' >"$W/host"
 else
-    echo "Expected BUILD or isolated PID 1 with BUILD --allow-online-synthetic WAV" >&2
+    echo "Expected BUILD [--native-only] or isolated PID 1 with BUILD --allow-online-synthetic WAV" >&2
     exit 1
 fi
 chmod 700 "$W/host"
