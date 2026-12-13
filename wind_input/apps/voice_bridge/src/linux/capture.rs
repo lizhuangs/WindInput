@@ -172,7 +172,7 @@ fn finish(
 
 fn await_start(reuse: bool, mut alive: impl FnMut() -> Result<()>) -> Result<bool> {
     // 旧宿主总时限为 100 秒，需为采音和收尾保留时间。
-    let until = deadline(if reuse { 60 } else { 10 });
+    let until = deadline(if reuse { 4 * 60 * 60 } else { 10 });
     let mut out = std::io::stdout().lock();
     out.write_all(b"armed\n")?;
     out.flush()?;

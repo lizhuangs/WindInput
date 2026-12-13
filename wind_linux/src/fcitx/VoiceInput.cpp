@@ -121,8 +121,8 @@ void WindEngine::watchVoiceStandby()
     const auto now = fcitx::now(CLOCK_MONOTONIC);
     standbyTimer_ = instance_->eventLoop().addTimeEvent(
         CLOCK_MONOTONIC, now + 1000000, 0,
-        // 桥接从就绪起空闲 60 秒自行退出，额外留出初始化和清理时间。
-        [this, until = now + 70000000](fcitx::EventSourceTime* timer, uint64_t) {
+        // 桥接就绪后空闲 4 小时自行退出，额外留出初始化和清理时间。
+        [this, until = now + (4 * 60 * 60 + 45) * 1000000ULL](fcitx::EventSourceTime* timer, uint64_t) {
             const auto current = fcitx::now(CLOCK_MONOTONIC);
             if (current >= until || !voiceRunning(voiceStandby_)) {
                 voiceStandby_.reset();

@@ -122,7 +122,8 @@ int run_document(ITfThreadMgr* manager, TfClientId client, HWND window, bool cap
                     if (capture && !output.begin()) break;
                     ready = true;
                     result = capture ? 7 : 0;
-                    if (reuse) deadline = GetTickCount64() + 160000;
+                    // 待机 4 小时后仍需给最后一次采音和收尾留足时间。
+                    if (reuse) deadline = GetTickCount64() + (4 * 60 * 60 + 100) * 1000ULL;
                     std::puts(reuse ? "host_focus=standby" : "host_focus=ready");
                     std::fflush(stdout);
                 }
