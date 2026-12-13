@@ -75,16 +75,23 @@ fn guest_capture_enrolls_once_before_opening_microphone() {
         assert!(!path.exists());
         assert_eq!(candidate.device, "2");
         Ok(())
-    }).unwrap();
+    })
+    .unwrap();
     assert_eq!(first.token, "first");
     let cached = manage(&path, action, |_| unreachable!(), |_| unreachable!()).unwrap();
     assert_eq!(cached.token, first.token);
     assert!(!fs::read_to_string(&path).unwrap().contains("refresh_token"));
     seed(&path, 1);
-    let renewed = manage(&path, action, |operation| {
-        assert_eq!(operation, "renew");
-        Ok(issued("2", "renewed", now() + 600))
-    }, |_| Ok(())).unwrap();
+    let renewed = manage(
+        &path,
+        action,
+        |operation| {
+            assert_eq!(operation, "renew");
+            Ok(issued("2", "renewed", now() + 600))
+        },
+        |_| Ok(()),
+    )
+    .unwrap();
     assert_eq!(renewed.token, "renewed");
 }
 
@@ -97,11 +104,16 @@ fn guest_capture_preserves_existing_files_and_respects_lock() {
     let guard = lock(&path).unwrap();
     assert!(manage(&path, action, |_| unreachable!(), |_| unreachable!()).is_err());
     drop(guard);
-    let result = manage(&path, action, |_| Ok(issued("2", "first", now()+600)), |_| {
-        fs::write(&path, "malformed").unwrap();
-        Ok(())
-    });
-    assert_eq!(result.err(),Some(SAVE));
+    let result = manage(
+        &path,
+        action,
+        |_| Ok(issued("2", "first", now() + 600)),
+        |_| {
+            fs::write(&path, "malformed").unwrap();
+            Ok(())
+        },
+    );
+    assert_eq!(result.err(), Some(SAVE));
     assert!(manage(&path, action, |_| unreachable!(), |_| unreachable!()).is_err());
     assert_eq!(fs::read_to_string(path).unwrap(), "malformed");
 }

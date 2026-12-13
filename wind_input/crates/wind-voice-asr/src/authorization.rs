@@ -107,7 +107,9 @@ fn manage(
         None
     } else {
         let current = Session::read_file(path)?;
-        if matches!(action, Action::Capture | Action::GuestCapture) && !current.expires_within(MARGIN)? {
+        if matches!(action, Action::Capture | Action::GuestCapture)
+            && !current.expires_within(MARGIN)?
+        {
             return Ok(current);
         }
         Some(current)
