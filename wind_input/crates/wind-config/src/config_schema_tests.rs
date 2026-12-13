@@ -1,6 +1,18 @@
 use super::*;
 use std::collections::BTreeSet;
 
+/// 升级旧配置时保留桥接行为，直连需要显式选择。
+#[test]
+fn voice_mode_defaults_to_bridge_and_checks_choices() {
+    assert_eq!(Config::default().keys.voice_mode, "bridge");
+    let legacy = Config::from_toml_value("[keys]\nvoice_enabled = true".parse().unwrap()).unwrap();
+    assert_eq!(legacy.keys.voice_mode, "bridge");
+    for mode in ["bridge", "native"] {
+        assert!(validate("keys.voice_mode", &toml::Value::from(mode)).is_ok());
+    }
+    assert!(validate("keys.voice_mode", &toml::Value::from("other")).is_err());
+}
+
 /// 注册表里的值域与 `NewlineStyle` 的变体集是两处独立事实，必须一致；
 /// 否则设置端选的一档会被静默当成另一档（同 `EMPTY_CODE_BEHAVIOR_VALUES`）。
 #[test]

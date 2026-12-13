@@ -1174,8 +1174,11 @@ activate_ime = "ctrl+shift+["
 # 截屏的快捷键。
 take_screenshot = "ctrl+shift+f11"
 
-# 启用豆包语音输入。需要安装听写组件，识别时会向豆包发送语音。
+# 启用清风的语音输入快捷键。识别时会联网发送语音。
 voice_enabled = false
+# bridge 使用豆包输入法。native 直连火山引擎豆包语音，可能计费。
+# 原生模式需要在环境变量 WIND_VOICE_API_KEY 中设置密钥。
+voice_mode = "bridge"
 # 听写快捷键。关闭时保留组合键，设为 "none" 或空串可取消绑定。
 voice_input = "ctrl+shift+f8"
 # 软键盘面板的开关键，清空表示不绑（面板仍可从工具栏与主菜单打开）。

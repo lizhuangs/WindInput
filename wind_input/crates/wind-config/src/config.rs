@@ -4989,6 +4989,9 @@ pub struct KeysConfig {
     /// 允许当前输入法启动豆包听写。
     #[serde(default)]
     pub voice_enabled: bool,
+    /// bridge 通过豆包输入法听写，native 直接调用语音识别服务。
+    #[serde(default = "default_voice_mode")]
+    pub voice_mode: String,
     /// 听写入口组合键，关闭听写时保留。
     #[serde(default = "default_voice_input")]
     pub voice_input: String,
@@ -5110,6 +5113,9 @@ fn default_toggle_t2s() -> String {
 }
 fn default_take_screenshot() -> String {
     "ctrl+shift+f11".to_string()
+}
+fn default_voice_mode() -> String {
+    "bridge".to_string()
 }
 fn default_voice_input() -> String {
     "ctrl+shift+f8".to_string()
@@ -5293,6 +5299,7 @@ impl Default for KeysConfig {
             quick_input_select: default_quick_input_select(),
             take_screenshot: default_take_screenshot(),
             voice_enabled: false,
+            voice_mode: default_voice_mode(),
             voice_input: default_voice_input(),
             softkeyboard: default_softkeyboard(),
             global_hotkeys: Vec::new(),
