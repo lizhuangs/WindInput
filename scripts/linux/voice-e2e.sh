@@ -5,7 +5,14 @@ export REP="$(cd "$(dirname "$0")/../.." && pwd)"
 build="$(realpath "${1:?Pass the wind_linux CMake build directory}")"
 test -s "$build/libwindinput.so"
 export W="$(mktemp -d)"
-trap 'rm -rf -- "$W"' EXIT
+cleanup() {
+    # 私有 DBus 可能激活文档门户；它退出前，临时运行目录仍含 FUSE 挂载。
+    if mountpoint -q "$W/run/doc"; then
+        fusermount3 -uz "$W/run/doc" 2>/dev/null || fusermount -uz "$W/run/doc"
+    fi
+    rm -rf -- "$W"
+}
+trap cleanup EXIT
 mkdir -p "$W/fcitx" "$W/run" "$W/home"
 chmod 700 "$W/run"
 export XDG_RUNTIME_DIR="$W/run" HOME="$W/home" XDG_CONFIG_HOME="$W/config" XDG_DATA_HOME="$W/data" XDG_CACHE_HOME="$W/cache"

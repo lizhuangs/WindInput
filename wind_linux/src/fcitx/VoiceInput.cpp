@@ -4,6 +4,9 @@
 
 #include <fcitx-utils/capabilityflags.h>
 #include <fcitx-utils/utf8.h>
+#include <fcitx-config/iniparser.h>
+#include <cstdlib>
+#include <unistd.h>
 #include <fcitx/inputpanel.h>
 #include <fcitx/text.h>
 
@@ -28,6 +31,40 @@ bool editable(fcitx::InputContext* ic)
 
 } // namespace
 
+void WindEngine::setConfig(const fcitx::RawConfig& raw)
+{
+    config_.load(raw, true);
+    fcitx::safeSaveAsIni(config_, "conf/windinput.conf");
+    reloadConfig();
+}
+
+void WindEngine::reloadConfig()
+{
+    fcitx::RawConfig raw;
+    fcitx::readAsIni(raw, "conf/windinput.conf");
+    if (!raw.get("VoiceMode")) {
+        if (auto legacy = raw.get("NativeVoice")) {
+            raw.setValueByPath("VoiceMode", VoiceModeToString(
+                legacy->value() == "True" ? VoiceMode::Native : VoiceMode::Bridge));
+        }
+    }
+    config_.load(raw);
+    const char* helper = std::getenv("WIND_INPUT_NATIVE_VOICE");
+    if (*config_.voiceMode == VoiceMode::Bridge) {
+        helper = std::getenv("WIND_INPUT_VOICE");
+        if (!helper || *helper != '/') {
+            helper = WIND_DOUBAO_VOICE;
+        }
+    } else if (!helper || !*helper) {
+        helper = WIND_NATIVE_VOICE;
+    }
+    std::string path = helper && *helper == '/' && access(helper, X_OK) == 0 ? helper : "";
+    if (path != voiceHelper_) {
+        cancelVoice();
+        voiceHelper_ = std::move(path);
+    }
+}
+
 void WindEngine::voiceStatus(const char* message)
 {
     if (auto* ic = voiceIC_.get()) {
@@ -38,6 +75,11 @@ void WindEngine::voiceStatus(const char* message)
 
 void WindEngine::cancelVoice()
 {
+    altVoicePending_ = false;
+    altVoiceActive_ = false;
+    if (altVoiceTimer_) {
+        altVoiceTimer_->setEnabled(false);
+    }
     if (voiceRequest_.exchange(VoiceRequest::Cancel) != VoiceRequest::Cancel) {
         voiceReady_ = false;
         voiceStatus("");
@@ -66,11 +108,85 @@ void WindEngine::finishVoice(std::string text)
     }
 }
 
+bool WindEngine::startVoice(fcitx::InputContext* ic)
+{
+    voiceIC_ = ic->watch();
+    voicePosition_ = position(ic);
+    voiceRequest_ = VoiceRequest::Listen;
+    try {
+        voiceWorker_ = std::thread([this, helper = voiceHelper_]() {
+            auto text = runVoice(helper, voiceRequest_, [this]() {
+                dispatcher_.schedule([this]() {
+                    if (!voiceTargetValid()) {
+                        cancelVoice();
+                    } else if (voiceRequest_ == VoiceRequest::Listen) {
+                        voiceReady_ = true;
+                        voiceStatus(altVoiceActive_ ? "正在听写，松开右 Alt 结束"
+                                                    : "正在听写，再按快捷键结束，Esc 取消");
+                    }
+                });
+            });
+            dispatcher_.schedule([this, text = std::move(text)]() mutable {
+                finishVoice(std::move(text));
+            });
+        });
+    } catch (const std::system_error&) {
+        cancelVoice();
+        return false;
+    }
+    voiceStatus("正在启动听写，Esc 取消");
+    return true;
+}
+
+void WindEngine::handleVoiceAlt(fcitx::KeyEvent& event)
+{
+    const auto key = event.rawKey();
+    if (key.sym() != FcitxKey_Alt_R || event.isRelease()) {
+        altVoicePending_ = false;
+        if (altVoiceTimer_) {
+            altVoiceTimer_->setEnabled(false);
+        }
+        if (!altVoiceActive_) {
+            return;
+        }
+        if (key.sym() == FcitxKey_Alt_R && event.isRelease() && voiceReady_) {
+            altVoiceActive_ = false;
+            voiceRequest_ = VoiceRequest::Stop;
+            voiceStatus("正在结束听写…");
+        } else if (event.isRelease() || key.sym() != FcitxKey_Escape) {
+            cancelVoice();
+        }
+        return;
+    }
+
+    auto* ic = event.inputContext();
+    if (altVoicePending_ || voiceWorker_.joinable() || !mode_.voiceShortcut()
+        || statesToModifiers(uint32_t(key.states())) != 0 || !editable(ic)
+        || ic != focusedIC() || router_.hasComposition() || candidatesVisible_) {
+        return;
+    }
+    altVoicePending_ = true;
+    altVoiceTimer_ = instance_->eventLoop().addTimeEvent(
+        CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + 400000, 0,
+        [this, target = ic->watch(), initial = position(ic)](fcitx::EventSourceTime*, uint64_t) {
+            altVoicePending_ = false;
+            auto* current = target.get();
+            if (current && current == focusedIC() && editable(current) && position(current) == initial
+                && !voiceWorker_.joinable() && !router_.hasComposition() && !candidatesVisible_) {
+                altVoiceActive_ = true;
+                startVoice(current);
+            }
+            return true;
+        });
+    altVoiceTimer_->setOneShot();
+}
+
 bool WindEngine::voiceKey(fcitx::KeyEvent& event, int code)
 {
     if (voiceWorker_.joinable() && !voiceTargetValid()) {
         cancelVoice();
     }
+    handleVoiceAlt(event);
     if (voiceHeld_ && voiceHeld_ == code) {
         if (event.isRelease()) {
             voiceHeld_ = 0;
@@ -104,30 +220,9 @@ bool WindEngine::voiceKey(fcitx::KeyEvent& event, int code)
             || router_.hasComposition() || candidatesVisible_) {
             return false;
         }
-        voiceIC_ = ic->watch();
-        voicePosition_ = position(ic);
-        voiceRequest_ = VoiceRequest::Listen;
-        try {
-            voiceWorker_ = std::thread([this]() {
-                auto text = runVoice(voiceHelper_, voiceRequest_, [this]() {
-                    dispatcher_.schedule([this]() {
-                        if (!voiceTargetValid()) {
-                            cancelVoice();
-                        } else if (voiceRequest_ == VoiceRequest::Listen) {
-                            voiceReady_ = true;
-                            voiceStatus("正在听写，再按快捷键结束，Esc 取消");
-                        }
-                    });
-                });
-                dispatcher_.schedule([this, text = std::move(text)]() mutable {
-                    finishVoice(std::move(text));
-                });
-            });
-        } catch (const std::system_error&) {
-            cancelVoice();
+        if (!startVoice(ic)) {
             return false;
         }
-        voiceStatus("正在启动听写，Esc 取消");
     }
     // 组合键不能再被修饰键轻敲识别为中英切换。
     tap_.reset();

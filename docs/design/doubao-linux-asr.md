@@ -1,0 +1,72 @@
+# Deepin 上的豆包语音识别与清风接入
+
+在 Deepin 25、X11、Fcitx5 环境中，清风处于激活状态时，可以用独立的豆包语音插件听写。
+右 Alt 由该插件接收，识别结果由它写回原输入框。清风本身尚未调用这个社区识别后端。
+
+如果要求由 Windows 版豆包 1.1.3.7 负责录音与联网识别，清风已有可选的
+[Wine 听写宿主](../../scripts/voice/LINUX.md)。它启动官方 `ImeService.exe` 和
+`wine_host.exe`，使用独立前缀。本文的社区方案可以独立于 Wine 运行，音频同样会发送到云端。
+两条路径使用的服务端模型和处理策略是否一致，尚无验证结果。
+
+## 已部署的社区方案
+
+- [doubao-ime-linux](https://github.com/royess/doubao-ime-linux/tree/cfb2af9fb191e0c1528975490c91011b2ea2106b)
+  提供 Fcitx5 插件、录音和会话管理。其键盘引擎另经本地适配，使用 Wine 11 加载 Windows 1.1.3.7。
+- [vinput-registry 的流式适配器](https://github.com/xifan2333/vinput-registry/blob/38e203e328118e5575722d2d4dd74dd736b6c8d8/resources/providers/doubaoime/streaming/entry.py)
+  实现语音通信。以下参数来自该修订的源码，属于非官方协议，随服务端变化可能失效。
+- `doubao-voice.service` 运行语音协调器。长按右 Alt 约 250 毫秒开始，松开结束。
+  右 Alt + 空格切换持续录音，Esc 取消。该插件在其他输入法下也能响应。
+- `parec` 从默认输入设备采集 16 kHz、单声道、16 位小端 PCM。
+  `bridge/audio.py` 通过 JSONL 将 Base64 编码的 PCM 交给 `scripts/provider.py` 加载的适配器。
+  适配器将 PCM 编为每帧 20 毫秒的 Opus，通过 WebSocket 发送二进制 Protobuf 消息。
+- 中间转写更新 Fcitx5 预编辑。只有收到匹配的最终分段和结束确认，且原输入框仍有效时才提交。
+  切换焦点或取消会清除预览。密码和敏感输入框禁止听写。
+
+## 服务地址与参数
+
+| 用途 | 请求 | 主要参数与结果 |
+|---|---|---|
+| 设备注册 | POST `https://log.snssdk.com/service/2/device_register/` | 应用与设备描述、临时生成的设备标识，返回设备和安装标识 |
+| 应用配置 | POST `https://is.snssdk.com/service/settings/v3/` | 应用版本、设备标识等，返回语音认证配置 |
+| 流式识别 | WSS `wss://frontier-audio-ime-ws.doubao.com/ocean/api/v1/ws` | 查询参数 `aid`、`device_id`，协议版本 `v2` |
+
+适配器声明 Android 客户端，应用名 `oime`，包名 `com.bytedance.android.doubaoime`，
+应用 ID `401734`，版本 `1.1.2`（`100102018`），渠道 `official`，设备型号 `Pixel 7 Pro`。
+首次缺少凭据时注册设备并读取服务端下发的 `app_key`，后续复用本地缓存。
+用户无需提供个人火山引擎 API Key。设备标识、凭据、带参数的实际连接地址、音频和转写正文均按私有数据处理。
+
+每次听写生成独立的 `request_id`。客户端发送 `StartTask` 和 `StartSession`，分别处理
+`TaskStarted` 和 `SessionStarted`。随后以 `TaskRequest` 发送带时间戳与帧状态的音频，
+结束时发送 `FinishSession` 并等待 `SessionFinished`。会话默认参数如下。
+
+| 字段 | 值 |
+|---|---|
+| `audio_info.format`、`sample_rate`、`channel` | `speech_opus`、`16000`、`1` |
+| `enable_punctuation`、`enable_speech_rejection` | `true`、`false` |
+| `extra.enable_asr_twopass`、`extra.enable_asr_threepass` | 均为 `true` |
+| `extra.app_name`、`extra.input_mode`、`extra.cell_compress_rate` | `com.android.chrome`、`tool`、`8` |
+| `extra.did` | 本地设备标识 |
+
+## 直接集成到清风的方案
+
+落点为 Linux 宿主的按键准入和原输入框回填，复用
+[VoiceInput.cpp](../../wind_linux/src/fcitx/VoiceInput.cpp) 与
+[VoiceSession.cpp](../../wind_linux/src/core/VoiceSession.cpp)。录音、网络和凭据读写放进独立进程，
+避免阻塞按键线程。清风负责快捷键、敏感输入框检查、焦点校验、取消与唯一一次上屏。
+
+1. 为社区适配器增加符合清风协议的单次听写程序。复用录音和识别层，跳过社区插件的按键与提交逻辑。
+   在具备原生模式入口的构建中，`WIND_INPUT_NATIVE_VOICE` 指向该程序的绝对路径。
+   适配器的 `entry.py` 接受 JSONL 音频，直接填入该路径会发生协议不匹配。
+2. 录音准备好后向标准输出写入 `ready\n` 并刷新。收到 `stop\n` 后结束采集并等待最终确认，
+   写入 `final ` 加 UTF-8 正文，成功退出。正文上限为 65536 字节。取消、超时、断线或管道关闭时丢弃结果。
+3. 第一阶段只提交最终文本。清风现有协议在录音期间收到额外输出会终止会话。
+   若需要实时预览，须同步扩展宿主协议、预编辑更新与取消清理，并兼容现有 Wine 宿主。
+4. 切换前关闭社区插件的右 Alt 快捷键，避免两个插件争用同一按键。回退时先关闭清风听写，再恢复社区快捷键。
+   原生模式也会上传音频，启用前应明确告知数据去向。
+
+## 验证范围
+
+在清风激活的独立 Fcitx5 输入上下文中，通过右 Alt 事件和虚拟音频设备输入合成中文语音，
+收到了完整的识别结束事件及一次正确的 `CommitString`。测试后恢复系统默认音源。
+该测试覆盖社区插件到云端再到输入框的流程。实体麦克风收音、Windows 官方模型一致性、
+清风直接调用社区后端和智能文字整理均未在此次测试中验证。

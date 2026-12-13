@@ -112,6 +112,27 @@ async def run():
         await asyncio.sleep(0.1)
     assert context.commits == ["清风语音"]
     context.commits.clear()
+    from dbus_next import Variant
+    controller = await bus.introspect(SERVICE, "/controller")
+    ctl = bus.get_proxy_object(SERVICE, "/controller", controller).get_interface(
+        "org.fcitx.Fcitx.Controller1")
+    uri = "fcitx://config/addon/windinput"
+    backend, _ = await ctl.call_get_config(uri)
+    assert backend.value["VoiceMode"].value == "桥接模式"
+    for mode in ("原生模式", "桥接模式"):
+        await ctl.call_set_config(uri, Variant("a{sv}", {"VoiceMode": Variant("s", mode)}))
+        if mode == "原生模式":
+            await unbound()
+    # 右 Alt 仍交给应用，长按才启动；松开后原框仅收到一次结果。
+    key = context.ic.call_process_key_event
+    await key(0xFFEA, 108, 0, False, 0)
+    await asyncio.sleep(0.9)
+    await key(0xFFEA, 108, 8, True, 0)
+    async with asyncio.timeout(5):
+        while not context.commits:
+            await asyncio.sleep(0.05)
+    assert context.commits == ["清风语音"]
+    context.commits.clear()
     await configure(0x78)
     await shortcut(f9=True)
     await configure(0)

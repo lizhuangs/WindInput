@@ -277,16 +277,14 @@ bool isSwitchEvent(const fcitx::InputContextEvent& event)
 WindEngine::WindEngine(fcitx::Instance* instance) : instance_(instance)
 {
     dispatcher_.attach(&instance_->eventLoop());
-    if (auto path = std::getenv("WIND_INPUT_VOICE"); path && *path == '/') {
-        voiceHelper_ = path;
-        voiceWatch_ = instance_->watchEvent(
-            fcitx::EventType::InputContextSurroundingTextUpdated, fcitx::EventWatcherPhase::Default,
-            [this](fcitx::Event&) {
-                if (voiceWorker_.joinable() && !voiceTargetValid()) {
-                    cancelVoice();
-                }
-            });
-    }
+    reloadConfig();
+    voiceWatch_ = instance_->watchEvent(
+        fcitx::EventType::InputContextSurroundingTextUpdated, fcitx::EventWatcherPhase::Default,
+        [this](fcitx::Event&) {
+            if (voiceWorker_.joinable() && !voiceTargetValid()) {
+                cancelVoice();
+            }
+        });
     keyHoldTimeoutMs_ = keyHoldTimeoutMs(std::getenv("WIND_KEY_HOLD_TIMEOUT_MS"));
     // 托盘运行时图标的目录要赶在各 UI 模块构建图标主题之前就在（见 HostUi.h ensureIconDirs）。
     if (!ensureIconDirs(userHicolorDir())) {

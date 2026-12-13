@@ -1900,8 +1900,7 @@ async def settings_cases(bus, im):
     await wait_menus_gone()
     sh("xdotool", "mousemove", "5", "5")
 
-    # 系统输入法配置里点清风的「配置」：配置工具经 Controller1.GetConfig 取描述。整页只有一个
-    # External 项时 fcitx5-configtool（5.1.6+）直接启动它，而不是弹一张空白配置页。
+    # 两个配置入口均提供听写模式选择器与清风设置程序。
     intro = await bus.introspect(SERVICE, "/controller")
     ctl = bus.get_proxy_object(SERVICE, "/controller", intro).get_interface(
         "org.fcitx.Fcitx.Controller1")
@@ -1914,10 +1913,11 @@ async def settings_cases(bus, im):
         else:
             err = ""
         opts = desc[0][1] if len(desc) == 1 else []
-        only = opts[0] if len(opts) == 1 else None
-        external = only[4]["External"].value if only and "External" in only[4] else ""
-        check(f"配置：{uri} 是唯一一项 External、指向设置程序",
-              only is not None and only[1] == "External"
+        options = {opt[0]: opt for opt in opts}
+        settings = options.get("WindSetting")
+        external = settings[4]["External"].value if settings and "External" in settings[4] else ""
+        check(f"配置：{uri} 提供听写模式选择器和设置程序",
+              options.get("VoiceMode", [None, None])[1] == "Enum"
               and external == os.environ.get("WIND_INPUT_SETTING"),
               f"desc={desc} {err}")
     # 照配置工具的做法把 External 当命令启动（QProcess::startDetached），确认它真能拉起来。
