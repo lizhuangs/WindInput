@@ -10,6 +10,7 @@
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <vector>
 
 namespace windlinux {
 namespace {
@@ -31,8 +32,24 @@ public:
         }
     }
 
-    bool launch(const std::string& path, VoiceMode mode)
+    bool launch(const std::string& path, VoiceMode mode, const std::string& sessionFile)
     {
+        // 仅修改本次原生子进程的环境，避免影响桌面进程和其他听写后端。
+        std::vector<char*> env;
+        std::string entry;
+        if (mode == VoiceMode::Native && !sessionFile.empty()) {
+            if (sessionFile.front() != '/' || sessionFile.find('\0') != std::string::npos) {
+                return false;
+            }
+            entry = "WIND_VOICE_SESSION=" + sessionFile;
+            for (auto item = environ; *item; ++item) {
+                if (std::string_view(*item).find("WIND_VOICE_SESSION=") != 0) {
+                    env.push_back(*item);
+                }
+            }
+            env.push_back(entry.data());
+            env.push_back(nullptr);
+        }
         int pair[2];
         if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) < 0) {
             return false;
@@ -69,7 +86,7 @@ public:
             && posix_spawn_file_actions_addclosefrom_np(&actions, STDERR_FILENO + 1) == 0
 #endif
 #endif
-            && posix_spawn(&id, path.c_str(), &actions, &attr, args, environ) == 0;
+            && posix_spawn(&id, path.c_str(), &actions, &attr, args, env.empty() ? environ : env.data()) == 0;
         posix_spawnattr_destroy(&attr);
         posix_spawn_file_actions_destroy(&actions);
         close(child);
@@ -102,11 +119,11 @@ private:
 } // namespace
 
 std::string runVoice(const std::string& helper, const std::atomic<VoiceRequest>& request,
-                     const std::function<void()>& ready, VoiceTimeouts timeouts, VoiceMode mode)
+                     const std::function<void()>& ready, VoiceTimeouts timeouts, VoiceMode mode, const std::string& sessionFile)
 {
     Helper child;
     if (helper.empty() || helper.front() != '/' || helper.find('\0') != std::string::npos
-        || request.load() != VoiceRequest::Listen || !child.launch(helper, mode)) {
+        || request.load() != VoiceRequest::Listen || !child.launch(helper, mode, sessionFile)) {
         return {};
     }
     enum class State { Starting, Listening, Finishing };

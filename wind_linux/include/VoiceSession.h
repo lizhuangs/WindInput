@@ -20,6 +20,6 @@ struct VoiceTimeouts {
 /// 以绝对路径启动宿主。失败、取消和超时均返回空串，ready 在工作线程调用。
 std::string runVoice(const std::string& helper, const std::atomic<VoiceRequest>& request,
                      const std::function<void()>& ready, VoiceTimeouts timeouts = {},
-                     VoiceMode mode = VoiceMode::Bridge);
+                     VoiceMode mode = VoiceMode::Bridge, const std::string& sessionFile = {});
 
 } // namespace windlinux

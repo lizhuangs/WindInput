@@ -37,7 +37,7 @@ mkdir -p "$WORK_DIR"
 # ── 服务 ──
 (cd "$SRC_DIR/wind_input" && export CARGO_TARGET_DIR="$SERVICE_TARGET" && \
     cargo build --release -p wind_service --features linux-host \
-    && cargo build --release -p wind_sync_host -p wind_input_voice)
+    && cargo build --release -p wind_sync_host -p wind_input_voice -p wind_input_voice_bridge)
 
 # ── 设置程序 ──
 # 版本号与服务同源（docs/VERSION），不走 git——worktree 的 .git 指向宿主路径，容器里读不到。
@@ -48,6 +48,7 @@ mkdir -p "$WORK_DIR"
 # addon 的版本（fcitx5 输入法列表里的 `Version=`）与产品版本同源。不传就落回
 # project(wind_linux VERSION 0.1.0)，与 Nix 包（wind_linux/nix/addon.nix 传同一个值）显示的版本不一致。
 cmake -S "$SRC_DIR/wind_linux" -B "$WORK_DIR/cmake" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DWIND_VOICE_HELPER=/usr/lib/windinput/wind_input_voice_bridge \
     -DCMAKE_INSTALL_PREFIX=/usr -DWIND_ADDON_VERSION="$APP_VERSION"
 cmake --build "$WORK_DIR/cmake"
 S="$STAGE_DIR"
@@ -59,6 +60,11 @@ install -Dm755 $SERVICE_TARGET/release/wind_input "$S/usr/lib/windinput/wind_inp
 # 数据同步进程：服务按 exe 同目录找它。
 install -Dm755 $SERVICE_TARGET/release/wind_input_sync "$S/usr/lib/windinput/wind_input_sync"
 install -Dm755 "$SERVICE_TARGET/release/wind_input_voice" "$S/usr/lib/windinput/wind_input_voice"
+install -Dm755 "$SERVICE_TARGET/release/wind_input_voice_bridge" "$S/usr/lib/windinput/wind_input_voice_bridge"
+# 可选的自建 Windows 宿主仅在初始化 Wine 前缀时使用，不分发豆包客户端或用户前缀。
+if [[ -n "${WIND_VOICE_HOST:-}" ]]; then
+    install -Dm644 "$WIND_VOICE_HOST" "$S/usr/lib/windinput/wine_host.exe"
+fi
 mkdir -p "$S/usr/lib/windinput/data"
 cp -a "$DATA_DIR/." "$S/usr/lib/windinput/data/"
 # 应用兼容规则是平台专属策略：Windows 版 compat.toml 里全是 Windows 宿主的修正，不能随 Linux 包带。

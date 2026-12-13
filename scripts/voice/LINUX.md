@@ -9,16 +9,17 @@
 | Fcitx5 选项 | 实际使用的听写程序 |
 |---|---|
 | 跟随清风设置（默认） | 清风选择桥接时使用 Wine。清风选择[原生模式](README.md)时由 Rust 服务听写，需获授权的设备会话。录音期间会流式上传音频，取消无法撤回已发出的数据。 |
-| 原生模式 | 使用 Linux 安装包自带的独立 Rust 宿主 `wind_input_voice`。见下文[原生模式](#原生模式)。 |
+| 清风原生模式 | 强制使用清风核心的 `wind_input --voice-native`。在 Fcitx5 填写[授权会话文件](README.md#原生模式的当前限制)的绝对路径，留空则使用 `WIND_VOICE_SESSION`。只填写路径，不要粘贴凭据。 |
+| 社区豆包桥接 | 使用 Linux 安装包自带的独立 Rust 宿主 `wind_input_voice`。见下文[社区豆包桥接](#社区豆包桥接)。 |
 | 桥接模式 | 强制使用 Wine 与 Windows 版豆包输入法。 |
 
-已有的 Fcitx5 显式选择继续生效。若想在清风设置里切换后端，请先改为「跟随清风设置」。切换后端会取消当前听写，组件缺失或启动失败时不会自动改用其他后端。
+旧版 Fcitx5 的「原生模式」升级后对应「社区豆包桥接」。火山引擎付费 API 尚未接入。若想在清风设置里切换后端，请先改为「跟随清风设置」。切换后端会取消当前听写，组件缺失或启动失败时不会自动改用其他后端。
 
 在清风激活的空闲输入框内单独按住右 Alt，约 400 毫秒后启动选定的听写程序。看到「正在听写」再说话，松开后识别结果提交到原输入框。启动期间松开会取消。右 Alt 短按、AltGr 和已有组合键按原路径处理。也可以按一次快捷键开始，再按一次结束。
 
-### 原生模式
+### 社区豆包桥接
 
-Fcitx5 的「单独启用原生模式右 Alt 听写」默认关闭。仅在 Fcitx5 明确选择「原生模式」时，此选项才允许在清风语音开关关闭或快捷键未绑定时长按听写。如需完全关闭听写，请同时关闭此选项和清风语音开关。
+Fcitx5 的「单独启用社区豆包桥接右 Alt 听写」默认关闭。仅在 Fcitx5 明确选择「社区豆包桥接」时，此选项才允许在清风语音开关关闭或快捷键未绑定时长按听写。如需完全关闭听写，请同时关闭此选项和清风语音开关。
 
 独立宿主来自 `wind_input/apps/voice`，替代旧的 Python 脚本，使用 `parec` 采音，无需 Wine。默认使用系统输入设备，支持 `DOUBAO_AUDIO_SOURCE` 指定 PulseAudio 源。它通过[社区协议](../../docs/design/doubao-linux-asr.md)联网处理设备注册和语音识别。录音期间会上传音频，取消无法撤回已发送的数据。
 
@@ -39,7 +40,8 @@ Fcitx5 的「单独启用原生模式右 Alt 听写」默认关闭。仅在 Fcit
 cl.exe /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /MT /O2 /Fe:wine_host.exe scripts/voice/wine_host.cpp
 ```
 
-- 给 CMake 指定 `WIND_VOICE_HOST` 后，构建会调用 Cargo 编译 Rust 桥接程序，并将它和 `wine_host.exe` 安装到同一目录。也可用 `WIND_VOICE_BRIDGE_BIN` 指定预编译的 Linux 可执行文件绝对路径。未指定 `WIND_VOICE_HOST` 的普通构建不附带 Wine 桥接组件。
+- 给 CMake 指定 `WIND_VOICE_HOST` 后，构建会调用 Cargo 编译 Rust 桥接程序，并将它和 `wine_host.exe` 安装到同一目录。也可用 `WIND_VOICE_BRIDGE_BIN` 指定预编译的 Linux 可执行文件绝对路径。单独构建插件时，未指定 `WIND_VOICE_HOST` 则不附带 Wine 桥接组件。
+- DEB/RPM 打包脚本另行安装 Rust 桥接程序到 `/usr/lib/windinput`。构建时可设置环境变量 `WIND_VOICE_HOST` 附带自建的 x64 宿主。使用这种包时，下文的 `voice` 设为 `/usr/lib/windinput`，未附带宿主时自行指定 `wine_host.exe` 路径。
 
 ```sh
 cmake -S wind_linux -B build/voice -DCMAKE_BUILD_TYPE=Release \
@@ -59,7 +61,7 @@ cmake --install build/voice
 ```sh
 root="$HOME/.local/opt/windinput-voice"
 voice="$root/libexec/windinput/voice"
-export WIND_VOICE_PREFIX="$HOME/.local/share/windinput/voice-wine"
+export WIND_VOICE_PREFIX="${XDG_DATA_HOME:-$HOME/.local/share}/WindInput/voice-wine"
 unshare --user --map-root-user --mount --pid --mount-proc --fork --kill-child true
 pactl get-default-source
 "$voice/wind_input_voice_bridge" --prepare "${DOUBAO_DIR:?Set DOUBAO_DIR}" "$voice/wine_host.exe"

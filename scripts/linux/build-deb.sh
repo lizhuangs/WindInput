@@ -32,7 +32,7 @@ SHL="$WORK_DIR/shlibs"
 rm -rf "$SHL"; mkdir -p "$SHL/debian"
 printf 'Source: windinput\n\nPackage: windinput\nArchitecture: any\n' >"$SHL/debian/control"
 SHLIBS_DEPENDS="$(cd "$SHL" && dpkg-shlibdeps -O \
-    -e"$S/usr/lib/windinput/wind_input_voice" \
+    -e"$S/usr/lib/windinput/wind_input_voice" -e"$S/usr/lib/windinput/wind_input_voice_bridge" \
     -e"$S/usr/lib/windinput/wind_input" -e"$S/usr/lib/windinput/wind_setting" \
     -e"$(find "$S/usr/lib" -name libwindinput.so -path '*fcitx5*')" | sed -n 's/^shlibs:Depends=//p')"
 [[ -n "$SHLIBS_DEPENDS" ]] || { echo "dpkg-shlibdeps 没有算出依赖" >&2; exit 1; }

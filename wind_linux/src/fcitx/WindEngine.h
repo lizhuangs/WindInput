@@ -47,15 +47,17 @@ class X11CandidatePanel;
 class WaylandCandidatePanel;
 class DesktopMotion;
 
-enum class VoiceBackend { Follow, External, Bridge };
-FCITX_CONFIG_ENUM_NAME(VoiceBackend, "跟随清风设置", "原生模式", "桥接模式");
+enum class VoiceBackend { Follow, Native, Bridge, External };
+FCITX_CONFIG_ENUM_NAME(VoiceBackend, "跟随清风设置", "清风原生模式", "桥接模式", "社区豆包桥接");
 
 /// 默认使用服务下发的模式。保留 Fcitx5 旧配置的「原生模式」作为外部宿主入口。
 FCITX_CONFIGURATION(WindConfig,
-                    fcitx::Option<VoiceBackend> voiceMode{this, "VoiceMode", "语音输入模式（原生模式使用独立宿主）",
+                    fcitx::Option<VoiceBackend> voiceMode{this, "VoiceMode", "语音输入模式（云服务暂未开放）",
                         VoiceBackend::Follow};
+                    fcitx::Option<std::string> sessionFile{this, "VoiceSessionFile",
+                        "清风原生会话文件（绝对路径，留空使用环境变量）", ""};
                     fcitx::Option<bool> nativeHold{this, "NativeHold",
-                        "单独启用原生模式右 Alt 听写（音频发送至豆包云端）", false};
+                        "单独启用社区豆包桥接右 Alt 听写（音频发送至豆包云端）", false};
                     fcitx::ExternalOption settings{this, "WindSetting", "清风输入法设置",
                                                    settingsPath()};);
 

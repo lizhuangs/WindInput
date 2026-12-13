@@ -159,6 +159,7 @@ async def run():
     async def select_backend(mode, *, native_hold=False):
         await ctl.call_set_config(uri, Variant("a{sv}", {
             "VoiceMode": Variant("s", mode),
+            "VoiceSessionFile": Variant("s", "/fixture/session" if mode == "清风原生模式" else ""),
             "NativeHold": Variant("s", str(native_hold)),
         }))
         current, _ = await ctl.call_get_config(uri)
@@ -180,25 +181,25 @@ async def run():
 
     # 按住期间切换后端，不能在新后端启动录音。
     await key(0xFFEA, 108, 0, False, 0)
-    await select_backend("原生模式")
+    await select_backend("社区豆包桥接")
     await asyncio.sleep(0.55)
     await key(0xFFEA, 108, 8, True, 0)
     assert not context.commits and not (work / "ready").exists()
     await hold_alt("外部听写")
     # 无服务快捷键时，只有显式选择独立宿主并开启长按才可启动。
     await configure(0)
-    for mode, enabled in (("原生模式", False), ("跟随清风设置", True), ("桥接模式", True)):
+    for mode, enabled in (("社区豆包桥接", False), ("跟随清风设置", True), ("桥接模式", True)):
         await select_backend(mode, native_hold=enabled)
         await key(0xFFEA, 108, 0, False, 0)
         await asyncio.sleep(0.55)
         await key(0xFFEA, 108, 8, True, 0)
         assert not context.commits and not (work / "ready").exists()
-    await select_backend("原生模式", native_hold=True)
+    await select_backend("社区豆包桥接", native_hold=True)
     await unbound()
     await hold_alt("外部听写")
     # 长按尚未触发时关闭开关，已排队的定时器必须失效。
     await key(0xFFEA, 108, 0, False, 0)
-    await select_backend("原生模式")
+    await select_backend("社区豆包桥接")
     await asyncio.sleep(0.55)
     await key(0xFFEA, 108, 8, True, 0)
     assert not context.commits and not (work / "ready").exists()
@@ -216,6 +217,9 @@ async def run():
     await hold_alt("清风原生")
     await configure(0x77)
     await hold_alt("清风语音")
+    await select_backend("清风原生模式")
+    await hold_alt("指定会话")
+    await select_backend("跟随清风设置")
     await configure(0x78)
     await shortcut(f9=True)
     await configure(0)
@@ -250,7 +254,11 @@ if __name__ == "__main__":
         (Path(os.environ["W"]) / "ready").touch()
         command = sys.stdin.readline()
         if command == "stop\n":
-            sys.stdout.write("final 外部听写" if external else "final 清风原生")
+            if os.environ.get("WIND_VOICE_SESSION") == "/fixture/session":
+                assert not external
+                sys.stdout.write("final 指定会话")
+            else:
+                sys.stdout.write("final 外部听写" if external else "final 清风原生")
         elif command == "cancel\n":
             (Path(os.environ["W"]) / ("external-cancelled" if external else "native-cancelled")).touch()
     elif sys.argv[1:] == ["--fixture"]:

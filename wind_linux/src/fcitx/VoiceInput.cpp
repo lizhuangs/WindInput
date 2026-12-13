@@ -37,9 +37,11 @@ bool editable(fcitx::InputContext* ic)
 void WindEngine::setConfig(const fcitx::RawConfig& raw)
 {
     const auto previous = *config_.voiceMode;
+    const auto previousFile = *config_.sessionFile;
     const bool previousHold = *config_.nativeHold;
     config_.load(raw, true);
-    if (previous != *config_.voiceMode || previousHold != *config_.nativeHold) {
+    if (previous != *config_.voiceMode || previousHold != *config_.nativeHold
+        || previousFile != *config_.sessionFile) {
         cancelVoice();
     }
     fcitx::safeSaveAsIni(config_, "conf/windinput.conf");
@@ -50,13 +52,19 @@ void WindEngine::reloadConfig()
 {
     fcitx::RawConfig raw;
     fcitx::readAsIni(raw, "conf/windinput.conf");
-    if (!raw.get("VoiceMode")) {
+    // 旧版“原生模式”是社区独立宿主，升级时保留实际后端。
+    if (auto mode = raw.get("VoiceMode")) {
+        if (mode->value() == "原生模式") {
+            mode->setValue(VoiceBackendToString(VoiceBackend::External));
+        }
+    } else {
         const auto legacy = raw.get("NativeVoice");
-        const auto mode = !legacy ? VoiceBackend::Follow
+        const auto fallback = !legacy ? VoiceBackend::Follow
             : legacy->value() == "True" ? VoiceBackend::External : VoiceBackend::Bridge;
-        raw.setValueByPath("VoiceMode", VoiceBackendToString(mode));
+        raw.setValueByPath("VoiceMode", VoiceBackendToString(fallback));
     }
     const auto previous = *config_.voiceMode;
+    const auto previousFile = *config_.sessionFile;
     const bool previousHold = *config_.nativeHold;
     config_.load(raw);
     const bool external = *config_.voiceMode == VoiceBackend::External;
@@ -70,7 +78,8 @@ void WindEngine::reloadConfig()
         program.replace_filename("wind_input_voice_bridge");
     }
     std::string path = program.is_absolute() && access(program.c_str(), X_OK) == 0 ? program.string() : "";
-    if (previous != *config_.voiceMode || previousHold != *config_.nativeHold || path != voiceHelper_) {
+    if (previous != *config_.voiceMode || previousHold != *config_.nativeHold
+        || previousFile != *config_.sessionFile || path != voiceHelper_) {
         cancelVoice();
         voiceHelper_ = std::move(path);
     }
@@ -78,7 +87,8 @@ void WindEngine::reloadConfig()
 
 bool WindEngine::useNativeService() const
 {
-    return *config_.voiceMode == VoiceBackend::Follow && mode_.nativeVoice();
+    return *config_.voiceMode == VoiceBackend::Native
+        || (*config_.voiceMode == VoiceBackend::Follow && mode_.nativeVoice());
 }
 
 bool WindEngine::voiceHoldEnabled() const
@@ -159,14 +169,15 @@ bool WindEngine::startVoice(fcitx::InputContext* ic)
     }
     voiceIC_ = ic->watch();
     const char* session = native ? std::getenv("WIND_VOICE_SESSION") : nullptr;
-    if (native && (!session || !*session)) {
-        voiceError("原生听写缺少设备会话，请配置 WIND_VOICE_SESSION");
+    const auto file = native ? *config_.sessionFile : std::string{};
+    if (native && file.empty() && (!session || !*session)) {
+        voiceError("原生听写缺少设备会话，请在 Fcitx5 中指定会话文件");
         return true;
     }
     voicePosition_ = position(ic);
     voiceRequest_ = VoiceRequest::Listen;
     try {
-        voiceWorker_ = std::thread([this, native, helper = voiceHelper_]() {
+        voiceWorker_ = std::thread([this, native, file, helper = voiceHelper_]() {
             VoiceTimeouts timeouts;
             if (native) {
                 timeouts.finishing = std::chrono::seconds(40);
@@ -181,7 +192,7 @@ bool WindEngine::startVoice(fcitx::InputContext* ic)
                                                     : "正在听写，再按快捷键结束，Esc 取消");
                     }
                 });
-            }, timeouts, native ? VoiceMode::Native : VoiceMode::Bridge);
+            }, timeouts, native ? VoiceMode::Native : VoiceMode::Bridge, file);
             dispatcher_.schedule([this, text = std::move(text)]() mutable {
                 finishVoice(std::move(text));
             });
