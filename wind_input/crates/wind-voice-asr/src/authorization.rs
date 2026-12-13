@@ -45,11 +45,14 @@ impl Session {
         if std::env::var_os(PROVIDER).is_none() {
             return Self::from_path(path);
         }
-        managed_at(path, if std::env::var(AUTO_GUEST).as_deref() == Ok("1") {
-            Action::GuestCapture
-        } else {
-            Action::Capture
-        })
+        managed_at(
+            path,
+            if std::env::var(AUTO_GUEST).as_deref() == Ok("1") {
+                Action::GuestCapture
+            } else {
+                Action::Capture
+            },
+        )
     }
 }
 

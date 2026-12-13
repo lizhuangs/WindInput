@@ -20,7 +20,8 @@ pub(super) fn run() -> Option<()> {
         wind_voice_asr::Session::for_capture()
     } else {
         wind_voice_asr::Session::for_capture_at(std::path::Path::new(file))
-    }.ok()?;
+    }
+    .ok()?;
     if !host_waiting(&std::io::stdin()) {
         return None;
     }

@@ -333,11 +333,20 @@ impl ConfigBundle {
         };
         // Linux 状态帧与 Fcitx5 约定：听写、新版设置接管、后端和独立右 Alt。
         #[cfg(all(target_os = "linux", feature = "desktop-ui"))]
-        let voice_flags = 0x0800_0000 | 0x0080_0000 | match config.keys.voice_mode.as_str() {
-            "native" => 0x0400_0000,
-            "community" => 0x0200_0000 | if config.keys.voice_community_alt { 0x0100_0000 } else { 0 },
-            _ => 0,
-        };
+        let voice_flags = 0x0800_0000
+            | 0x0080_0000
+            | match config.keys.voice_mode.as_str() {
+                "native" => 0x0400_0000,
+                "community" => {
+                    0x0200_0000
+                        | if config.keys.voice_community_alt {
+                            0x0100_0000
+                        } else {
+                            0
+                        }
+                }
+                _ => 0,
+            };
         compiled_hotkeys.key_down.retain_mut(|entry| {
             if entry.action != "voice_input" {
                 return true;
@@ -360,7 +369,11 @@ impl ConfigBundle {
         });
         // 没有组合键时也下发后端，避免旧插件配置恢复听写或丢失独立右 Alt。
         #[cfg(all(target_os = "linux", feature = "desktop-ui"))]
-        if !compiled_hotkeys.key_down.iter().any(|e| e.tsf_hash & 0x0800_0000 != 0) {
+        if !compiled_hotkeys
+            .key_down
+            .iter()
+            .any(|e| e.tsf_hash & 0x0800_0000 != 0)
+        {
             compiled_hotkeys.key_down.push(hotkey::HotkeyEntry {
                 tsf_hash: voice_flags,
                 match_hash: u32::MAX,

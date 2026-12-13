@@ -8,8 +8,12 @@ use super::*;
 fn voice_backend_survives_unbound_shortcut() {
     let flags = |cfg: &Config| {
         let bundle = ConfigBundle::build(cfg.clone(), &Default::default());
-        bundle.compiled_hotkeys.key_down_tsf_hashes().into_iter()
-            .filter(|hash| hash & 0x0800_0000 != 0).collect::<Vec<_>>()
+        bundle
+            .compiled_hotkeys
+            .key_down_tsf_hashes()
+            .into_iter()
+            .filter(|hash| hash & 0x0800_0000 != 0)
+            .collect::<Vec<_>>()
     };
     let mut cfg = Config::default();
     assert_eq!(flags(&cfg), [0x0880_0000]);
