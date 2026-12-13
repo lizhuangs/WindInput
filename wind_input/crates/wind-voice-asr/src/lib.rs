@@ -271,27 +271,55 @@ fn receive<S: Read + Write>(socket: &mut WebSocket<S>, id: &str) -> Result<Reply
     }
 }
 
-fn final_text(payload: &str) -> Result<Option<String>, &'static str> {
-    if payload.is_empty() {
-        return Ok(None);
-    }
-    let body: Value = serde_json::from_str(payload).map_err(|_| INVALID)?;
-    let Some(rows) = body["results"].as_array() else {
-        return Ok(None);
-    };
-    for row in rows.iter().rev() {
-        if row["extra"]["nonstream_result"] != true
-            && !(row["is_interim"] == false && row["is_vad_finished"] == true)
-        {
-            continue;
+#[derive(Default)]
+struct Transcript {
+    text: String,
+    reviewed: bool,
+}
+
+impl Transcript {
+    fn update(&mut self, payload: &str) -> Result<(), &'static str> {
+        if payload.is_empty() {
+            return Ok(());
         }
-        let text = row["text"].as_str().ok_or(INVALID)?;
-        if text.trim().is_empty() || text.len() > 65536 || text.chars().any(char::is_control) {
+        let body: Value = serde_json::from_str(payload).map_err(|_| INVALID)?;
+        let Some(rows) = body["results"].as_array() else {
+            return Ok(());
+        };
+        for row in rows {
+            let reviewed = row["extra"]["nonstream_result"] == true;
+            if !reviewed && (self.reviewed || row["is_interim"] != false || row["is_vad_finished"] != true) {
+                continue;
+            }
+            let text = row["text"].as_str().ok_or(INVALID)?;
+            if text.len() > 65536 || text.chars().any(char::is_control) || text.trim().is_empty() {
+                return Err(INVALID);
+            }
+            // 首份整句复核稿替换之前的分段结果，后续确认可能是累计全文或新增片段。
+            if reviewed && !self.reviewed {
+                self.text.clear();
+                self.reviewed = true;
+            }
+            self.append(text.trim())?;
+        }
+        Ok(())
+    }
+
+    fn append(&mut self, text: &str) -> Result<(), &'static str> {
+        if let Some(suffix) = text.strip_prefix(&self.text) {
+            self.text.push_str(suffix);
+        } else if !self.text.ends_with(text) {
+            let word = |c: char| c.is_ascii_alphanumeric();
+            if self.text.ends_with(word) && text.starts_with(word) {
+                self.text.push(' ');
+            }
+            self.text.push_str(text);
+        }
+        if self.text.len() > 65536 {
             return Err(INVALID);
         }
-        return Ok(Some(text.to_owned()));
+        Ok(())
     }
-    Ok(None)
 }
 
 fn exchange<S: Read + Write>(
@@ -364,14 +392,12 @@ fn exchange<S: Read + Write>(
         send(socket, audio)?;
     }
     send(socket, command("FinishSession", String::new()))?;
-    let mut result = None;
+    let mut transcript = Transcript::default();
     for _ in 0..frames * 2 + 32 {
         let reply = receive(socket, id)?;
-        if let Some(text) = final_text(&reply.payload)? {
-            result = Some(text);
-        }
+        transcript.update(&reply.payload)?;
         if reply.kind == "SessionFinished" {
-            return result.ok_or(INVALID);
+            return (!transcript.text.is_empty()).then_some(transcript.text).ok_or(INVALID);
         }
     }
     Err(INVALID)
