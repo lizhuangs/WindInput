@@ -63,6 +63,64 @@ macOS 额外需要：
 
 - macOS 12+ 与 Xcode 15+（Swift 5.9 工具链）
 
+### 跨仓开发
+
+[WindInput](https://github.com/lizhuangs/WindInput) 运行输入法核心服务，
+[wind-setting](https://github.com/lizhuangs/wind-setting) 提供图形设置界面。
+只改引擎或词库时可以单独构建核心。增加语音模式、快捷键等用户选项时，要同时检查核心配置和设置界面。
+两个仓库通过 JSON-RPC 通信，设置程序还在编译时按相对路径引用核心的 Rust crate。
+
+#### 在新电脑上准备源码
+
+安装 Git，在目标父目录打开 Bash（Windows 用 Git Bash）。下面的命令先检出主仓，
+再调用仓库里的[克隆脚本](scripts/clone-workspace.sh)补齐设置程序。
+
+```bash
+git clone -b main https://github.com/lizhuangs/WindInput.git WindInput && bash WindInput/scripts/clone-workspace.sh
+```
+
+已有主仓时，在 `WindInput` 根目录运行 `bash scripts/clone-workspace.sh` 即可。
+也可以给脚本传入另一个目标父目录，例如 `bash scripts/clone-workspace.sh "../work space"`。
+保持以下目录名称和层级，Linux 文件名区分大小写。
+
+```text
+workspace/
+├── WindInput/
+│   └── wind_input/
+└── wind-setting/
+    └── Cargo.toml
+```
+
+脚本只克隆缺失的仓库，默认检出 `main`。已有仓库会保留当前分支和本地修改。
+如果同名路径被其他文件或仓库占用，脚本会停止。可换一个空的父目录重试。
+
+#### 换电脑和同步更新
+
+两个仓库各自保存提交。在原电脑上分别检查、提交并推送改动。在另一台电脑上，
+先确认两个工作区没有未保存的修改，再从上述父目录执行以下命令。
+
+```bash
+git -C WindInput status -sb
+git -C wind-setting status -sb
+git -C WindInput switch main && git -C WindInput pull --ff-only origin main
+git -C wind-setting switch main && git -C wind-setting pull --ff-only origin main
+```
+
+旧检出若只有 `voice-settings` 分支，先执行
+`git -C wind-setting fetch origin main:refs/remotes/origin/main`，再执行上面的切换命令。
+两个 `origin` 应分别指向 `lizhuangs/WindInput` 和 `lizhuangs/wind-setting`。
+若快进失败，先检查分叉的提交，保留本地工作。
+
+#### 联调与打包
+
+在 `WindInput/wind_input` 下运行 `cargo test -p wind-rpc --test wind_setting_assets`，
+核对设置清单、能力快照和模拟配置。缺少设置仓库时该测试会跳过，运行前先确认目录布局。
+Windows 和 macOS 开发脚本的 `m3` 命令可单独构建设置程序。
+
+GitHub Actions 发布构建默认读取 `lizhuangs/wind-setting` 的默认分支 `main`。
+Linux 工作流还支持用 `setting_ref` 指定分支或标签。Nix 按 `flake.lock` 固定版本，
+更新设置仓库后在主仓根目录执行 `nix flake update wind-setting`，核对并提交锁文件。
+
 ### 构建
 
 | 平台 | 命令 | 说明 |
@@ -74,10 +132,8 @@ macOS 额外需要：
 
 构建脚本会自动下载第三方词库数据（缓存于 `.cache/`）并生成完整数据目录。
 
-> 配套的设置程序（[wind-setting](https://github.com/huanfeng/wind-setting)）、
-> 便携启动器（[wind-portable](https://github.com/huanfeng/wind-portable)）与安装器
-> （[wind-installer](https://github.com/huanfeng/wind-installer)）为独立仓库，
-> 构建脚本在其不存在时会自动跳过，不影响核心部分的构建。
+> Windows 便携启动器（[wind-portable](https://github.com/huanfeng/wind-portable)）与安装器
+> （[wind-installer](https://github.com/huanfeng/wind-installer)）是独立仓库，按打包需求另行检出。
 
 ### Git Hooks（首次克隆后建议激活）
 

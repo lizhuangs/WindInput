@@ -90,7 +90,7 @@ Gatekeeper 拦下时到「系统设置 → 隐私与安全性」放行。
 | [wind-installer](https://github.com/huanfeng/wind-installer) | Rust | Windows 安装器与卸载器（清单驱动的通用打包器） | 已开源 |
 | [wind-portable](https://github.com/huanfeng/wind-portable) | Rust | Windows 便携版（绿色版）启动器，免安装就地运行 | 已开源 |
 | [wind-ui-rust](https://github.com/huanfeng/wind-ui-rust) | Rust | 跨平台轻量 GUI 库，安装器 / 便携版 / 设置程序的界面基础 | 已开源 |
-| [wind-setting](https://github.com/huanfeng/wind-setting) | Rust | 图形设置程序 | 已开源 |
+| [wind-setting](https://github.com/lizhuangs/wind-setting) | Rust | 图形设置程序 | 已开源 |
 | [WindInputAndroid](https://github.com/huanfeng/WindInputAndroid) | Kotlin + Rust | Android 版，与电脑版共用 Rust 核心 | 已开源 |
 | [WindInputExtensions](https://github.com/huanfeng/WindInputExtensions) | — | 扩展程序（外围功能）与协议文档 | 已开源 |
 | [WindInputDocs](https://github.com/huanfeng/WindInputDocs) | MDX | 文档站（[windinput.com](https://windinput.com)） | 已开源 |
@@ -98,13 +98,22 @@ Gatekeeper 拦下时到「系统设置 → 隐私与安全性」放行。
 其中 wind-installer 与 wind-portable 只用于 Windows；macOS 的 `.pkg` 安装包由本仓库的
 `scripts/mac/dev.sh pkg` 直接打包，Linux 的 `.deb` 由 `scripts/linux/package-deb.sh` 打包，均无需额外仓库。
 
-这些配套项目都是可选的：与本仓库放在同级目录时构建脚本会一并构建，缺失则自动跳过，
-核心输入法本身可独立构建和运行。完整成品请从[下载页](https://windinput.com/download)获取。
+核心输入法可独立构建和运行。要同时构建图形设置程序，请将 `wind-setting` 放在
+`WindInput` 的同级目录。Linux 的 `.deb` 打包也需要这份设置源码。
 
 wind-installer、wind-portable、wind-setting 都通过 crates.io 上发布的 `windui` 使用 GUI 库，
 无需本地检出 wind-ui-rust；只有要联调尚未发布的 windui 改动时，才用 `--config` 临时指向本地副本。
 
 ## 从源码构建
+
+在新电脑上，用 Bash（Windows 用 Git Bash）在工作区父目录执行一条命令，即可检出两个仓库的 `main` 分支。
+
+```bash
+git clone -b main https://github.com/lizhuangs/WindInput.git WindInput && bash WindInput/scripts/clone-workspace.sh
+```
+
+已有 `WindInput` 时，在仓库根目录运行 `bash scripts/clone-workspace.sh` 补齐设置仓库。
+日常同步、分支切换和配置检查见[跨仓开发指南](CONTRIBUTING.md#跨仓开发)。
 
 - **Windows**：Rust stable + Visual Studio 2022（C++ 桌面开发）+ CMake，运行 `.\scripts\dev.ps1`
 - **macOS**：Rust stable + Xcode（Swift 5.9+），运行 `scripts/mac/dev.sh`
