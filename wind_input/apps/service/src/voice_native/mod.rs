@@ -1,9 +1,10 @@
-//! 独立听写子进程。只有宿主明确请求结束时才上传录音。
+//! 独立听写子进程。授权后流式发送音频，仅在宿主明确停止后交付最终文字。
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(windows)]
 mod win;
 
+#[cfg(windows)]
 const MAX_PCM: usize = 16_000 * 2 * 60;
 
 pub(super) fn run(args: &[String]) -> bool {

@@ -1,11 +1,11 @@
 //! 与 wind_tsf/include/VoiceChannel.h 的 Packet 共享布局。仅 TSF 有权提交文本。
 use super::MAX_PCM;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 use std::{ptr, thread};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
 use windows::Win32::Media::Audio::*;
-use windows::Win32::Media::{MMTIME, TIME_BYTES};
+use windows::Win32::Media::MM_WIM_DATA;
 use windows::Win32::System::Memory::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
@@ -94,7 +94,7 @@ fn session(packet: *mut Packet) -> bool {
         return false;
     }
     status.show("正在启动麦克风…");
-    let Some(mic) = Microphone::start() else {
+    let Some(mut mic) = Microphone::start() else {
         return status.error("无法启动麦克风，请检查录音设备和权限");
     };
     let opening = Instant::now();
@@ -114,26 +114,40 @@ fn session(packet: *mut Packet) -> bool {
     {
         return false;
     }
-    status.show("正在听写 · 再按快捷键结束 · Esc 取消");
+    let Ok(mut request) = session.start_stream() else {
+        drop(mic);
+        return status.error("无法启动语音识别，请检查设备授权");
+    };
+    status.show("正在联网听写 · 再按快捷键结束 · Esc 取消");
     let started = Instant::now();
     while state.load(Ordering::Acquire) == RECORDING && foreground() {
         if started.elapsed() >= Duration::from_secs(60) {
             drop(mic);
-            return status.error("听写超过 60 秒，录音已丢弃");
+            drop(request);
+            return status.error("听写超过 60 秒，已取消上屏");
+        }
+        if request.is_finished() {
+            drop(mic);
+            return status.recognition_error(request.finish().err().unwrap_or_default());
+        }
+        if mic.drain(|bytes| request.push(bytes).ok()).is_none() {
+            drop(request);
+            drop(mic);
+            return status.error("听写连接中断，请检查网络和设备授权");
         }
         status.tick();
     }
-    if state.load(Ordering::Acquire) != STOPPING {
+    if state.load(Ordering::Acquire) != STOPPING || !foreground() {
         return false;
     }
-    let Some(audio) = mic.finish() else {
-        return status.error("没有录到声音，请稍后再试");
-    };
+    if mic.finish(|bytes| request.push(bytes).ok()).is_none() || request.stop().is_err() {
+        drop(request);
+        return status.error("听写收尾失败，请检查录音设备和网络");
+    }
     if state.load(Ordering::Acquire) != STOPPING || !foreground() {
         return false;
     }
     status.show("豆包语音识别中…");
-    let request = thread::spawn(move || session.recognize(&audio));
     let started = Instant::now();
     while !request.is_finished() {
         if state.load(Ordering::Acquire) != STOPPING
@@ -144,13 +158,9 @@ fn session(packet: *mut Packet) -> bool {
         }
         status.tick();
     }
-    let result = match request.join() {
-        Ok(Ok(result)) => result,
-        Ok(Err(wind_voice_asr::EXPIRED)) => return status.error("豆包设备会话已过期，请更新授权"),
-        Ok(Err(wind_voice_asr::REJECTED)) => {
-            return status.error("豆包拒绝了听写请求，请检查设备授权");
-        }
-        _ => return status.error("识别失败，请检查网络和豆包设备会话"),
+    let result = match request.finish() {
+        Ok(result) => result,
+        Err(error) => return status.recognition_error(error),
     };
     if !foreground() || state.load(Ordering::Acquire) != STOPPING {
         return false;
@@ -177,7 +187,19 @@ fn session(packet: *mut Packet) -> bool {
 struct Microphone {
     device: HWAVEIN,
     headers: Vec<WAVEHDR>,
-    pcm: Vec<u8>,
+    _pcm: Vec<u8>,
+    done: Box<[AtomicBool]>,
+    next: usize,
+}
+
+// SAFETY: 每个头和完成标志在 waveInClose 前地址固定，回调只发布归还状态。
+unsafe extern "system" fn recorded(_: HWAVEIN, message: u32, _: usize, param: usize, _: usize) {
+    if message == MM_WIM_DATA && param != 0 {
+        unsafe {
+            let flag = (*(param as *const WAVEHDR)).dwUser as *const AtomicBool;
+            (*flag).store(true, Ordering::Release);
+        }
+    }
 }
 
 impl Microphone {
@@ -194,23 +216,28 @@ impl Microphone {
         let mut device = HWAVEIN::default();
         let mut pcm = vec![0; MAX_PCM];
         // 用短缓冲区确保停录能取回已采集的帧，避免驱动等待整段录音填满。
+        let done: Box<[_]> = (0..MAX_PCM / 3200).map(|_| AtomicBool::new(false)).collect();
         let headers = pcm
             .chunks_mut(3200)
-            .map(|chunk| WAVEHDR {
+            .zip(&done)
+            .map(|(chunk, flag)| WAVEHDR {
                 lpData: windows::core::PSTR(chunk.as_mut_ptr()),
                 dwBufferLength: chunk.len() as u32,
+                dwUser: ptr::from_ref(flag) as usize,
                 ..Default::default()
             })
             .collect();
         // SAFETY: 每个成功打开的设备由 Drop 复位并释放缓冲区。
         unsafe {
-            if waveInOpen(Some(&mut device), WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL) != 0 {
+            if waveInOpen(Some(&mut device), WAVE_MAPPER, &format, recorded as *const () as usize, 0, CALLBACK_FUNCTION) != 0 {
                 return None;
             }
             let mut mic = Self {
                 device,
                 headers,
-                pcm,
+                _pcm: pcm,
+                done,
+                next: 0,
             };
             let size = size_of::<WAVEHDR>() as u32;
             for header in &mut mic.headers {
@@ -228,47 +255,41 @@ impl Microphone {
     }
 
     fn ready(&self) -> bool {
-        let mut position = MMTIME {
-            wType: TIME_BYTES,
-            ..Default::default()
-        };
-        // SAFETY: 只读取设备报告的录音位置，不访问仍由驱动持有的音频区。
-        unsafe {
-            waveInGetPosition(self.device, &mut position, size_of::<MMTIME>() as u32) == 0
-                && position.u.cb != 0
-        }
+        self.done[0].load(Ordering::Acquire)
     }
 
-    fn finish(mut self) -> Option<Vec<u8>> {
-        // SAFETY: 先停止采音并归还所有缓冲区，再按提交顺序消费。
+    fn drain(&mut self, mut push: impl FnMut(&[u8]) -> Option<()>) -> Option<()> {
+        while self.next < self.headers.len() && self.done[self.next].load(Ordering::Acquire) {
+            let header = &self.headers[self.next];
+            let n = header.dwBytesRecorded as usize;
+            if n > header.dwBufferLength as usize || !n.is_multiple_of(2) {
+                return None;
+            }
+            if n != 0 {
+                // SAFETY: WIM_DATA 已归还此块，其他仍在队列中的区间不参与借用。
+                push(unsafe { std::slice::from_raw_parts(header.lpData.0, n) })?;
+            }
+            self.next += 1;
+        }
+        Some(())
+    }
+
+    fn finish(mut self, push: impl FnMut(&[u8]) -> Option<()>) -> Option<()> {
+        // SAFETY: 先停录并复位，最后一次只消费尚未交付的尾部。
         unsafe {
-            let stop = waveInStop(self.device);
-            let reset = waveInReset(self.device);
-            if stop != 0 || reset != 0 {
+            if waveInStop(self.device) != 0 || waveInReset(self.device) != 0 {
                 return None;
             }
         }
-        let mut len = 0;
-        for header in &self.headers {
-            let used = header.dwBytesRecorded as usize;
-            if used > header.dwBufferLength as usize || !used.is_multiple_of(2) {
-                return None;
-            }
-            len += used;
-            if used < header.dwBufferLength as usize {
-                break;
-            }
-        }
-        if len == 0 {
-            return None;
-        }
-        self.pcm.truncate(len);
-        Some(std::mem::take(&mut self.pcm))
+        self.drain(push)
     }
 }
 
 impl Drop for Microphone {
     fn drop(&mut self) {
+        if self.device.0.is_null() {
+            return;
+        }
         // SAFETY: 设备由当前子进程独占，先归还缓冲区再释放。
         unsafe {
             waveInReset(self.device);
@@ -322,6 +343,14 @@ impl Status {
             }
         }
         thread::sleep(Duration::from_millis(20));
+    }
+
+    fn recognition_error(&self, error: &str) -> bool {
+        self.error(match error {
+            wind_voice_asr::EXPIRED => "豆包设备会话已过期，请更新授权",
+            wind_voice_asr::REJECTED => "豆包拒绝了听写请求，请检查设备授权",
+            _ => "识别失败，请检查网络和豆包设备会话",
+        })
     }
 
     fn error(&self, message: &str) -> bool {

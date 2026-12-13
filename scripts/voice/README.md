@@ -31,12 +31,13 @@
 
 ### 录音和停止
 
-原生听写在本地暂存最多 60 秒单声道音频。再次按快捷键后才发送到豆包输入法语音服务。停止前失焦或取消会丢弃录音。停止后的取消只能阻止回填，已发出的数据无法撤回。Windows 使用默认录音设备，Linux 使用 `parec`，找不到时使用 `arecord`。编译需要 CMake 构建 Opus。
+原生听写最长 60 秒，录音期间会持续向豆包语音服务发送音频。再次按快捷键或松开用于长按听写的右 Alt 后，清风停止采音并等待最终确认，只向原输入框提交一次。中间结果不会上屏。取消或失焦会停止发送并放弃回填，已发送的音频无法撤回。Windows 使用默认录音设备，Linux 使用 `parec`，找不到时使用 `arecord`。编译需要 CMake 构建 Opus。
 
 ### 原生模式的合成语音测试
 
 在 `wind_input/` 下运行。将 `WIND_VOICE_TEST_PCM` 指向只包含合成语音的 16 kHz 单声道 S16LE 裸音频文件，时长 20 ms 至 60 秒。在线用例检查“你好”“星期”“语音”三个片段，不输出识别正文。
 
+- 运行 `cargo test -p wind-voice-asr streaming::tests` 验证本地回环 WebSocket、首尾帧、取消和队列满等情况。用例使用模拟会话，不连接外部服务。
 - 离线运行 `cargo test -p wind-voice-asr -- --ignored --exact tests::synthetic_offline_round_trip`。该用例逐帧解码 Opus，检查模拟服务返回的最终文本，不读取真实会话。
 - 仅在获准联网且已配置授权会话的测试环境中，为单次测试设置 `WIND_VOICE_ALLOW_ONLINE_SYNTHETIC=1` 并运行 `cargo test -p wind-voice-asr -- --ignored --exact tests::synthetic_online_transcription`。该用例会上传指定样本。未获授权时跳过。
 

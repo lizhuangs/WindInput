@@ -217,8 +217,14 @@ fn synthetic_offline_round_trip() {
 #[ignore = "sends synthetic speech to Doubao with an authorized session"]
 fn synthetic_online_transcription() {
     assert!(std::env::var("WIND_VOICE_ALLOW_ONLINE_SYNTHETIC").as_deref() == Ok("1"));
-    let session = Session::load().unwrap();
-    let text = session.recognize(&synthetic_pcm()).unwrap();
+    let pcm = synthetic_pcm();
+    let mut stream = Session::load().unwrap().start_stream().unwrap();
+    for chunk in pcm.chunks(FRAME_BYTES * 2) {
+        stream.push(chunk).unwrap();
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    stream.stop().unwrap();
+    let text = stream.finish().unwrap();
     assert!(
         ["你好", "星期", "语音"]
             .iter()

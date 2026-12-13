@@ -1,5 +1,9 @@
 //! 豆包输入法语音协议。设备会话由显式指定的文件或可信授权程序提供。
 mod authorization;
+mod streaming;
+pub use streaming::VoiceStream;
+use streaming::Source;
+use std::cell::Cell;
 use opus::{Application, Channels, Encoder};
 use prost::Message as ProtoMessage;
 use serde_json::{Value, json};
@@ -144,15 +148,16 @@ impl Session {
         if pcm.is_empty() || !pcm.len().is_multiple_of(2) || pcm.len() > 32000 * 60 {
             return Err("Invalid PCM recording");
         }
-        self.request(Some(pcm))
+        self.request(Source::Recorded(pcm))
     }
 
     /// 只申请任务和识别会话，收到两次明确确认后结束，全程不发送音频。
     pub fn verify(&self) -> Result<(), &'static str> {
-        self.request(None).map(|_| ())
+        self.request(Source::Verify).map(|_| ())
     }
 
-    fn request(&self, pcm: Option<&[u8]>) -> Result<String, &'static str> {
+    fn request(&self, source: Source<'_>) -> Result<String, &'static str> {
+        source.check()?;
         let request = self.handshake()?;
         let host = request.uri().host().ok_or(NETWORK)?;
         let deadline = Instant::now() + Duration::from_secs(16);
@@ -164,12 +169,14 @@ impl Session {
                 TcpStream::connect_timeout(&addr, left.min(Duration::from_secs(3))).ok()
             })
             .ok_or(NETWORK)?;
+        stream.set_nodelay(true).map_err(|_| NETWORK)?;
         let config = WebSocketConfig::default()
             .max_message_size(Some(MAX_RESPONSE))
             .max_frame_size(Some(MAX_RESPONSE));
+        let timing = Timing { deadline: Cell::new(deadline), polling: Cell::new(false) };
         let (mut socket, _) = client_tls_with_config(
             request,
-            TimedStream { stream, deadline },
+            TimedStream { stream, timing: &timing },
             Some(config),
             None,
         )
@@ -177,7 +184,7 @@ impl Session {
             tungstenite::HandshakeError::Failure(error) => handshake_error(&error),
             _ => NETWORK,
         })?;
-        let result = exchange(&mut socket, self, pcm, &Uuid::new_v4().to_string());
+        let result = exchange_source(&mut socket, self, source, &Uuid::new_v4().to_string(), &timing);
         let _ = socket.close(None);
         result
     }
@@ -192,30 +199,36 @@ fn handshake_error(error: &tungstenite::Error) -> &'static str {
     }
 }
 
-// 从建立连接到收到最终结果共用一个期限，部分响应和心跳不会延长等待。
-struct TimedStream {
-    stream: TcpStream,
-    deadline: Instant,
+// 建连、流式采集和收尾各有固定期限，部分响应和心跳不会延长等待。
+struct Timing {
+    deadline: Cell<Instant>,
+    polling: Cell<bool>,
 }
 
-impl TimedStream {
+struct TimedStream<'a> {
+    stream: TcpStream,
+    timing: &'a Timing,
+}
+
+impl TimedStream<'_> {
     fn remaining(&self) -> io::Result<Duration> {
-        self.deadline
+        self.timing.deadline.get()
             .checked_duration_since(Instant::now())
             .ok_or(io::ErrorKind::TimedOut.into())
     }
 }
 
-impl Read for TimedStream {
+impl Read for TimedStream<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.stream.set_read_timeout(Some(self.remaining()?))?;
+        let left = self.remaining()?;
+        self.stream.set_read_timeout(Some(if self.timing.polling.get() {left.min(Duration::from_millis(2))} else {left}))?;
         self.stream.read(buf)
     }
 }
 
-impl Write for TimedStream {
+impl Write for TimedStream<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.stream.set_write_timeout(Some(self.remaining()?))?;
+        self.stream.set_write_timeout(Some(self.remaining()?.min(Duration::from_secs(5))))?;
         self.stream.write(buf)
     }
 
@@ -252,9 +265,14 @@ struct Reply {
     payload: String,
 }
 
-fn receive<S: Read + Write>(socket: &mut WebSocket<S>, id: &str) -> Result<Reply, &'static str> {
-    loop {
-        match socket.read().map_err(|_| NETWORK)? {
+fn receive<S: Read + Write>(socket: &mut WebSocket<S>, id: &str, poll: bool) -> Result<Option<Reply>, &'static str> {
+    for _ in 0..32 {
+        let message = match socket.read() {
+            Ok(message) => message,
+            Err(tungstenite::Error::Io(e)) if poll && matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => return Ok(None),
+            Err(_) => return Err(NETWORK),
+        };
+        match message {
             Message::Binary(data) => {
                 let reply = Reply::decode(data).map_err(|_| INVALID)?;
                 if !reply.id.is_empty() && reply.id != id {
@@ -263,12 +281,13 @@ fn receive<S: Read + Write>(socket: &mut WebSocket<S>, id: &str) -> Result<Reply
                 if matches!(reply.kind.as_str(), "TaskFailed" | "SessionFailed") {
                     return Err(REJECTED);
                 }
-                return Ok(reply);
+                return Ok(Some(reply));
             }
             Message::Ping(_) | Message::Pong(_) => continue,
             _ => return Err(INVALID),
         }
     }
+    Err(INVALID)
 }
 
 #[derive(Default)]
@@ -324,11 +343,23 @@ impl Transcript {
     }
 }
 
+#[cfg(test)]
 fn exchange<S: Read + Write>(
     socket: &mut WebSocket<S>,
     session: &Session,
     pcm: Option<&[u8]>,
     id: &str,
+) -> Result<String, &'static str> {
+    let timing = Timing { deadline: Cell::new(Instant::now() + Duration::from_secs(16)), polling: Cell::new(false) };
+    exchange_source(socket, session, pcm.map_or(Source::Verify, Source::Recorded), id, &timing)
+}
+
+fn exchange_source<S: Read + Write>(
+    socket: &mut WebSocket<S>,
+    session: &Session,
+    source: Source<'_>,
+    id: &str,
+    timing: &Timing,
 ) -> Result<String, &'static str> {
     let command = |method: &str, payload: String| Command {
         id: id.into(),
@@ -343,6 +374,7 @@ fn exchange<S: Read + Write>(
         ..Command::default()
     };
     let send = |socket: &mut WebSocket<S>, cmd: Command| {
+        source.check()?;
         socket
             .send(Message::binary(cmd.encode_to_vec()))
             .map_err(|_| NETWORK)
@@ -358,45 +390,60 @@ fn exchange<S: Read + Write>(
         ("StartSession", settings.to_string(), "SessionStarted"),
     ] {
         send(socket, command(method, data))?;
-        if receive(socket, id)?.kind != expected {
+        if receive(socket, id, false)?.ok_or(INVALID)?.kind != expected {
             return Err(INVALID);
         }
     }
     session.check_expiry()?;
-    let Some(pcm) = pcm else {
+    if matches!(source, Source::Verify) {
         send(socket, command("FinishSession", String::new()))?;
         return Ok(String::new());
-    };
+    }
     let mut encoder = Encoder::new(16000, Channels::Mono, Application::Audio).map_err(|_| CODEC)?;
-    // 每帧 20ms。首尾必须各占一帧，最后一帧不足时补静音。
-    let frames = pcm.len().div_ceil(FRAME_BYTES).max(2);
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| INVALID)?
-        .as_millis() as u64;
-    let first = now.saturating_sub((frames as u64 - 1) * 20);
-    for index in 0..frames {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| INVALID)?.as_millis() as u64;
+    let first = match source {
+        Source::Recorded(bytes) => now.saturating_sub((bytes.len().div_ceil(FRAME_BYTES).max(2) as u64 - 1) * 20),
+        _ => now,
+    };
+    let live = matches!(source, Source::Live(..));
+    if live {
+        timing.deadline.set(Instant::now() + Duration::from_secs(65));
+        timing.polling.set(true);
+    }
+    let mut transcript = Transcript::default();
+    let mut frames = 0;
+    loop {
+        source.check()?;
+        let frame = source.next(frames)?;
+        session.check_expiry()?;
         let mut samples = [0i16; FRAME_BYTES / 2];
-        let offset = (index * FRAME_BYTES).min(pcm.len());
-        for (sample, pair) in samples.iter_mut().zip(pcm[offset..].chunks_exact(2)) {
+        for (sample, pair) in samples.iter_mut().zip(frame.pcm.chunks_exact(2)) {
             *sample = i16::from_le_bytes([pair[0], pair[1]]);
         }
-        let metadata = json!({"extra":{}, "timestamp_ms":first + index as u64 * 20});
+        let metadata = json!({"extra":{}, "timestamp_ms":first + frames as u64 * 20});
         let mut audio = command("TaskRequest", metadata.to_string());
-        audio.frame = if index == 0 {
-            1
-        } else if index + 1 == frames {
-            9
-        } else {
-            3
-        };
+        audio.frame = if frames == 0 { 1 } else if frame.last { 9 } else { 3 };
         audio.audio = encoder.encode_vec(&samples, 1275).map_err(|_| CODEC)?;
         send(socket, audio)?;
+        frames += 1;
+        if frame.last {
+            break;
+        }
+        if live && let Some(reply) = receive(socket, id, true)? {
+            if reply.kind == "SessionFinished" {
+                return Err(INVALID);
+            }
+            transcript.update(&reply.payload)?;
+        }
+    }
+    if live {
+        timing.polling.set(false);
+        timing.deadline.set(Instant::now() + Duration::from_secs(16));
     }
     send(socket, command("FinishSession", String::new()))?;
-    let mut transcript = Transcript::default();
     for _ in 0..frames * 2 + 32 {
-        let reply = receive(socket, id)?;
+        source.check()?;
+        let reply = receive(socket, id, false)?.ok_or(INVALID)?;
         transcript.update(&reply.payload)?;
         if reply.kind == "SessionFinished" {
             return (!transcript.text.is_empty())
