@@ -1246,7 +1246,7 @@ do_push_module() {
         #   后缀顺序在此处写反过(wind_tsf_dev_x86 ≠ 真产物 wind_tsf_x86_dev), 修 bins_for
         #   时又漏掉了这一份。同一个事实只留一个出处。
         tsf)     local b; mapfile -t b < <(bins_for "$profile")
-                 files=("${b[1]}" "${b[2]}") ;;                    # [0]=exe [1]=x64 dll [2]=x86 dll
+                 files=("${b[1]}" "${b[2]}" "wind_voice.exe") ;;   # [0]=exe [1]=x64 dll [2]=x86 dll
         core)    files=("wind_input${sfx}.exe")
                  [ -f "$outdir/wind_cli.bat" ] && files+=("wind_cli.bat")   # CLI 包装器随核心
                  [ -f "$outdir/wind_input_ext${sfx}.exe" ] && files+=("wind_input_ext${sfx}.exe")

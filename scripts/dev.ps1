@@ -314,6 +314,19 @@ function Test-PeArch ([string]$path, [string]$platform) {
     finally { $fs.Dispose() }
 }
 
+# 核心缺少同目录听写宿主时不会注册语音热键。复用构建目录打包时也要拦住旧产物。
+function Test-VoiceHost ([string]$outdir) {
+    if ($Arch -eq "arm64") { return $true }
+    $path = Join-Path $outdir "wind_voice.exe"
+    $info = (Get-Item -LiteralPath $path -ErrorAction SilentlyContinue).VersionInfo
+    if (!$info -or $info.OriginalFilename -ne "wind_voice.exe" -or
+        $info.ProductVersion -ne $Version -or !(Test-PeArch $path "x64")) {
+        ErrMsg "缺少匹配版本的 x64 听写组件 $path ($Version)，请重新构建 TSF。"
+        return $false
+    }
+    return $true
+}
+
 # ---------- 构建: C++ TSF DLL (x64 + x86; CMake/MSVC) ----------
 # CMakeLists 把 DLL 写死输出到 ..\build[_dev], x86/x64 同名 wind_tsf.dll。
 # 故先编 x86 → 改名 _x86, 再编 x64 (保留无后缀名), 避免互相覆盖。
@@ -351,10 +364,10 @@ function Build-TsfAll ([string]$profile = "release", [string]$outdir = $null) {
         # ARM64 模式的 cmake 缓存与 x64 包分开: 前者带 WIND_TSF_OUTPUT_DIR, 共用缓存会互相串输出目录。
         $bin = "$CacheDir\tsf-cmake\$(if ($arm) { 'a64-' })$($a.A)$suffix"
         New-Item -ItemType Directory -Path $bin -Force | Out-Null
-        $outArgs = @(if ($arm) { "-DWIND_TSF_OUTPUT_DIR=$outdir" })   # @() 防单元素被展开成字符串
+        $outArgs = @("-DWIND_TSF_OUTPUT_DIR=$outdir")
         $extraArgs = @($a.Extra)
-        # 两个架构的 TSF 共用一个 x64 听写宿主，只随 x64 开发版构建。
-        $voice = if ($profile -eq "dev" -and !$arm -and $a.A -eq "x64") { "ON" } else { "OFF" }
+        # 正式版和开发版的 x64 安装包内，两个架构的 TSF 共用一个 x64 听写宿主。
+        $voice = if (!$arm -and $a.A -eq "x64") { "ON" } else { "OFF" }
         cmake -S $TsfDir -B $bin -G "Visual Studio 17 2022" -A $a.A `
             "-DWIND_DEV_VARIANT=$dvFlag" `
             "-DWIND_TSF_VOICE=$voice" `
@@ -378,6 +391,7 @@ function Build-TsfAll ([string]$profile = "release", [string]$outdir = $null) {
             Select-String -Pattern 'warning|error|警告|错误' |
             ForEach-Object { Warn "  $($_.Line.Trim())" }
         if ($LASTEXITCODE -ne 0) { ErrMsg "TSF $($a.A) 构建失败!"; return $false }
+        if ($voice -eq "ON" -and !(Test-VoiceHost $outdir)) { return $false }
         # 末尾化: 架构后缀在前, 变体后缀在后 → wind_tsf_x86_dev.dll
         $final    = "$outdir\wind_tsf$($a.Sfx)$suffix.dll"
         if ((Test-Path $produced) -and ($produced -ne $final)) {
@@ -1520,6 +1534,7 @@ function Deploy-Full ([string]$profile = "release") {
     if (-not (Test-Path "$outdir\wind_input$suffix.exe")) {
         ErrMsg "无 $outdir 产物; 请先 '$(if($profile -eq 'dev'){'d1'}else{'1'})' 全构建。"; return $false
     }
+    if (!(Test-VoiceHost $outdir)) { return $false }
     Say "`n========== 系统安装 ($profile) → $targetDir =========="
     # 闸门必须在停服务【之前】拉起 —— 服务一死, 宿主里的 DLL 立刻就有拉起它的动机。
     Set-InstallerRunning $true $profile
@@ -1532,7 +1547,7 @@ function Deploy-Full ([string]$profile = "release") {
         if (Test-Path "$outdir\wind_cli.bat")      { Copy-Replace $targetDir "wind_cli.bat"      "$outdir\wind_cli.bat" }
         if (Test-Path "$outdir\wind_input_ext$suffix.exe") { Copy-Replace $targetDir "wind_input_ext$suffix.exe" "$outdir\wind_input_ext$suffix.exe" }
         if (Test-Path "$outdir\wind_input_sync$suffix.exe") { Copy-Replace $targetDir "wind_input_sync$suffix.exe" "$outdir\wind_input_sync$suffix.exe" }
-        if ($suffix -eq "_dev" -and (Test-Path "$outdir\wind_voice.exe")) { Copy-Replace $targetDir "wind_voice.exe" "$outdir\wind_voice.exe" }
+        if ($Arch -ne "arm64") { Copy-Replace $targetDir "wind_voice.exe" "$outdir\wind_voice.exe" }
         foreach ($dll in (Get-ChildItem "$outdir\wind_tsf*.dll" -ErrorAction SilentlyContinue)) {
             Copy-Replace $targetDir $dll.Name $dll.FullName
         }
@@ -1567,7 +1582,11 @@ function Deploy-Full ([string]$profile = "release") {
 # Optional 有则一并带上。系统安装与便携部署共用同一份映射, 免得两处各写一遍而漂移。
 function Get-ModuleFiles ([string]$mod, [string]$suffix) {
     switch ($mod) {
-        "tsf"     { @{ Required = @("wind_tsf$suffix.dll", "wind_tsf_x86${suffix}.dll"); Optional = @(if ($suffix -eq "_dev") { "wind_voice.exe" }) } }
+        "tsf"     {
+            $required = @("wind_tsf$suffix.dll", "wind_tsf_x86${suffix}.dll")
+            if ($Arch -ne "arm64") { $required += "wind_voice.exe" }
+            @{ Required = $required; Optional = @() }
+        }
         # wind_cli.bat 两变体共用一份、且 Build-Core 里是"存在才复制", 故列为可选
         "core"    { @{ Required = @("wind_input$suffix.exe"); Optional = @("wind_cli.bat", "wind_input_ext$suffix.exe", "wind_input_sync$suffix.exe") } }
         "setting" { @{ Required = @("wind_setting$suffix.exe"); Optional = @() } }
@@ -1584,6 +1603,7 @@ function Get-ModuleFiles ([string]$mod, [string]$suffix) {
 #   平白打断正在使用的输入法, 故这两个模块不碰服务 (Copy-Replace 内部按镜像名杀各自进程)。
 function Deploy-Module ([string]$profile, [string]$mod) {
     $outdir = Out-For $profile
+    if ($mod -eq "tsf" -and !(Test-VoiceHost $outdir)) { return $false }
     $targetDir = if ($profile -eq "dev") { $WIND_DIR_DEV } else { $WIND_DIR_RELEASE }
     $suffix = if ($profile -eq "dev") { "_dev" } else { "" }
     $spec = Get-ModuleFiles $mod $suffix
@@ -1709,6 +1729,7 @@ function Start-Portable ([string]$root) {
 # 程序文件与 data\, 绝不碰 userdata\, 否则一次重新部署就抹掉用户全部个人数据。
 function Deploy-Portable ([string]$profile = "release") {
     $outdir = Out-For $profile
+    if (!(Test-VoiceHost $outdir)) { return $false }
     $root = Portable-TargetFor $profile
     $suffix = if ($profile -eq "dev") { "_dev" } else { "" }
     if (-not (Test-Path "$outdir\wind_input$suffix.exe")) {
@@ -1723,7 +1744,7 @@ function Deploy-Portable ([string]$profile = "release") {
     if (Test-Path "$outdir\wind_cli.bat") { Copy-Replace $root "wind_cli.bat" "$outdir\wind_cli.bat" }
     if (Test-Path "$outdir\wind_input_ext$suffix.exe") { Copy-Replace $root "wind_input_ext$suffix.exe" "$outdir\wind_input_ext$suffix.exe" }
     if (Test-Path "$outdir\wind_input_sync$suffix.exe") { Copy-Replace $root "wind_input_sync$suffix.exe" "$outdir\wind_input_sync$suffix.exe" }
-    if ($suffix -eq "_dev" -and (Test-Path "$outdir\wind_voice.exe")) { Copy-Replace $root "wind_voice.exe" "$outdir\wind_voice.exe" }
+    if ($Arch -ne "arm64") { Copy-Replace $root "wind_voice.exe" "$outdir\wind_voice.exe" }
     foreach ($dll in (Get-ChildItem "$outdir\wind_tsf*.dll" -ErrorAction SilentlyContinue)) {
         Copy-Replace $root $dll.Name $dll.FullName
     }
@@ -1748,6 +1769,7 @@ function Deploy-Portable ([string]$profile = "release") {
 # 换任何一个模块都得让它整体重启才能生效, 单独换文件而不重启等于没换。
 function Deploy-PortableModule ([string]$profile, [string]$mod) {
     $outdir = Out-For $profile
+    if ($mod -eq "tsf" -and !(Test-VoiceHost $outdir)) { return $false }
     $root = Portable-TargetFor $profile
     $suffix = if ($profile -eq "dev") { "_dev" } else { "" }
     $spec = Get-ModuleFiles $mod $suffix
@@ -2143,6 +2165,7 @@ function Do-PortableZip ([string]$profile = "release", [bool]$skipBuild = $false
         return $false
     }
 
+    if (!(Test-VoiceHost $outdir)) { return $false }
     $base  = if ($profile -eq "dev") { "WindInputDev" } else { "WindInput" }
     $name  = "$base-$Version"                       # zip 内顶层目录, 避免解压散落
     $zip   = Join-Path $DistDir "$base-Portable-$Version$PkgArchSuffix.zip"
@@ -2216,6 +2239,7 @@ function Do-Installer ([string]$profile = "release", [bool]$skipBuild = $false) 
         ErrMsg "无 $outdir 产物; 去掉 skip 先全构建, 或运行 '$(if($profile -eq 'dev'){'d1'}else{'1'})'。"; return $false
     }
 
+    if (!(Test-VoiceHost $outdir)) { return $false }
     # 2.5 签 build\ 下的 PE —— 必须在 pack 之前, 因为 pack 就是把它们封进压缩块。
     #
     # ⚠️ 这一步【不能】只依赖 Do-Full 里那次: skip 模式 (8s/d8s) 根本不走 Do-Full,
@@ -2337,6 +2361,7 @@ function Get-InstallerBinaries ([string]$dir = $InstallerDir) {
 
 function Do-Stage ([string]$profile = "release") {
     $outdir = Out-For $profile
+    if (!(Test-VoiceHost $outdir)) { return $false }
     $suffix = if ($profile -eq "dev") { "_dev" } else { "" }
     if (-not (Test-Path "$outdir\wind_input$suffix.exe")) {
         ErrMsg "无 $outdir 产物; 先跑全构建 ('$(if($profile -eq 'dev'){'d1'}else{'1'})')。"

@@ -31,7 +31,7 @@ The DLL exports standard TSF COM interfaces (DllCanUnloadNow, DllGetClassObject,
 | File | Description |
 |------|-------------|
 | `Makefile` | MinGW 交叉编译（Linux→Windows，本仓库默认路径）；`DEV_VARIANT=1` 出dev 变体 |
-| `CMakeLists.txt` | MSVC/Windows 原生构建（C++17, UTF-8；唯一目标 wind_tsf.dll；从 res/version.rc.in 生成版本资源） |
+| `CMakeLists.txt` | MSVC/Windows 原生构建（C++17，UTF-8）。x64 安装包通过 `WIND_TSF_VOICE=ON` 同时构建 `wind_voice.exe`，与 TSF DLL 共用版本模板 `res/version.rc.in`。 |
 | `include/mingw_tsf_compat.h` / `src/mingw_tsf_compat.cpp` | MinGW TSF 兼容垫片（仅 `__MINGW32__`；补缺失接口/GUID/常量） |
 | `forwarder/` | Windows on ARM 的 ARM64X 纯转发器（CMake 自定义目标，默认关） |
 | `include/ForwarderPath.h` | 实现 DLL 路径 → 转发器路径（纯函数，有单测） |

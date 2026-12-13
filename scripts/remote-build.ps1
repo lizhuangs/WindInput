@@ -414,7 +414,8 @@ function Sync-Tree ([string]$src, [string]$remoteDir, [string]$label) {
 # 按命令只取该模块产出的文件 —— dm2 只需 1 个 exe (20 MB), 没必要连 data\ 22 MB 一起拉。
 # 全构建 (1/d1/8/9) 才整目录打包回传。
 $ArtifactMap = @{
-    'm1'  = @('wind_tsf.dll', 'wind_tsf_x86.dll');       'dm1' = @('wind_tsf_dev.dll', 'wind_tsf_x86_dev.dll')
+    'm1'  = @('wind_tsf.dll', 'wind_tsf_x86.dll', 'wind_voice.exe')
+    'dm1' = @('wind_tsf_dev.dll', 'wind_tsf_x86_dev.dll', 'wind_voice.exe')
     'm2'  = @('wind_input.exe', 'wind_cli.bat', 'wind_input_ext.exe', 'wind_input_sync.exe'); 'dm2' = @('wind_input_dev.exe', 'wind_cli.bat', 'wind_input_ext_dev.exe', 'wind_input_sync_dev.exe')
     'm3'  = @('wind_setting.exe');                       'dm3' = @('wind_setting_dev.exe')
     'm4'  = @('wind_portable.exe');                      'dm4' = @('wind_portable.exe')

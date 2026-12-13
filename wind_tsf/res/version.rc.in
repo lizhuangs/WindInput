@@ -15,7 +15,11 @@ FILEFLAGS      VS_FF_DEBUG
 FILEFLAGS      0
 #endif
 FILEOS         VOS_NT_WINDOWS32
+#ifdef WIND_VOICE_HOST
+FILETYPE       VFT_APP
+#else
 FILETYPE       VFT_DLL
+#endif
 FILESUBTYPE    VFT2_UNKNOWN
 BEGIN
     BLOCK "StringFileInfo"
@@ -23,11 +27,17 @@ BEGIN
         BLOCK "080404b0"
         BEGIN
             VALUE "CompanyName",      "清风输入法"
+#ifdef WIND_VOICE_HOST
+            VALUE "FileDescription",  "清风输入法语音输入"
+            VALUE "InternalName",     "wind_voice"
+            VALUE "OriginalFilename", "wind_voice.exe"
+#else
             VALUE "FileDescription",  "清风输入法 TSF 模块"
-            VALUE "FileVersion",      "@APP_VERSION_STR@"
             VALUE "InternalName",     "wind_tsf"
-            VALUE "LegalCopyright",   "Copyright © 清风输入法"
             VALUE "OriginalFilename", "wind_tsf.dll"
+#endif
+            VALUE "FileVersion",      "@APP_VERSION_STR@"
+            VALUE "LegalCopyright",   "Copyright © 清风输入法"
             VALUE "ProductName",      "清风输入法"
             VALUE "ProductVersion",   "@APP_VERSION_STR@"
         END

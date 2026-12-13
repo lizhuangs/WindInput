@@ -163,8 +163,8 @@ rbuild_artifacts_for() {
         esac
     fi
     case "$1" in
-        m1)     echo "wind_tsf.dll wind_tsf_x86.dll" ;;
-        dm1)    echo "wind_tsf_dev.dll wind_tsf_x86_dev.dll" ;;
+        m1)     echo "wind_tsf.dll wind_tsf_x86.dll wind_voice.exe" ;;
+        dm1)    echo "wind_tsf_dev.dll wind_tsf_x86_dev.dll wind_voice.exe" ;;
         m2)     echo "wind_input.exe wind_cli.bat wind_input_ext.exe wind_input_sync.exe" ;;
         dm2)    echo "wind_input_dev.exe wind_cli.bat wind_input_ext_dev.exe wind_input_sync_dev.exe" ;;
         m3)     echo "wind_setting.exe" ;;

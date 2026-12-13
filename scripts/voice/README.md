@@ -22,7 +22,7 @@ cl.exe /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /MT /O2 "/Fo$out/windows_target_t
 
 ### 通过 WindInput TSF 写入原文档（实验）
 
-此路径需要同时更新 TSF DLL 和 `wind_voice.exe`。Windows x64 开发版 `scripts/dev.ps1 dm1` 同时构建两个架构的 DLL 和一个 x64 宿主，`pdm1` 随 TSF 部署。正式版和 ARM64 不启用。下列命令在 x64 MSVC 开发者 PowerShell 中构建到独立目录，不注册 DLL，也不修改当前输入法。已有的 `windows_insert.exe --insert` 可以继续独立试用。见[开发与验证记录](../../docs/design/voice-integration-log.md)。
+此路径需要同时更新 TSF DLL 和 `wind_voice.exe`。Windows x64 正式版和开发版分别使用 `scripts/dev.ps1 m1`、`scripts/dev.ps1 dm1`，同时构建两个架构的 DLL 和一个 x64 宿主。`pm1`、`pdm1` 随 TSF 部署宿主。ARM64 包暂不启用。下列命令在 x64 MSVC 开发者 PowerShell 中构建到独立目录，不注册 DLL，也不修改当前输入法。已有的 `windows_insert.exe --insert` 可以继续独立试用。见[开发与验证记录](../../docs/design/voice-integration-log.md)。
 
 ```powershell
 $out = Join-Path $HOME 'build-cache/wi-native-voice'
@@ -35,7 +35,7 @@ cl.exe /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /MT /O2 /DUNICODE /D_UNICODE /Iwi
 
 最后一条命令会打开短暂的 RichEdit 测试窗口，使用真实的 TSF 上下文和编辑锁，子进程只返回固定文字。请在空闲的交互桌面运行。若要测试真实录音，可运行 `& "$out/tsf-out/windows_tsf_tests.exe" --demo`。它会打开同目录的 `wind_voice.exe`，按住右 Alt 说一句短句，松开并等待核对提示，再按 Enter。测试检查文字插入 A 和 B 之间，成功时输出 `passed=1`。测试驱动直接调用会话代码，未覆盖已注册输入法的命令路由和密码识别。
 
-使用配套的清风开发版、设置程序和 TSF DLL，将 `wind_voice.exe` 放在服务同目录。在清风设置的「按键 → 语音输入」启用豆包语音输入并保存。默认关闭，开启后使用 Ctrl+Shift+F8，也可改为其他组合键。开启前移除以前手工添加的 `command:proc.run(..., "--wind-tsf")` 听写绑定，防止旧命令独立启动。旧 DLL 无法识别专用参数。不要直接运行 `--tsf-child`。
+使用配套的清风核心、设置程序和 TSF DLL，将 `wind_voice.exe` 放在服务同目录。在清风设置的「按键 → 语音输入」启用豆包语音输入并保存。默认关闭，开启后使用 Ctrl+Shift+F8，也可改为其他组合键。开启前移除以前手工添加的 `command:proc.run(..., "--wind-tsf")` 听写绑定，防止旧命令独立启动。旧 DLL 无法识别专用参数。不要直接运行 `--tsf-child`。
 
 等价的用户配置如下，已有 `[keys]` 时合并这两个字段。
 
@@ -45,7 +45,7 @@ voice_enabled = true
 voice_input = "ctrl+shift+f8"
 ```
 
-切换到已配置快捷键的清风开发版，在可写文档中清空选区并结束组字。按 `Ctrl+Shift+F8`，等到“WindInput 语音输入 · 豆包”小窗出现，光标在小窗内时再长按右 Alt。看到波形后说话，松开结束，出现核对提示后按一次 Enter。单独在原应用按右 Alt 不会启动清风听写。无需手动切到豆包。
+切换到已配置快捷键的清风输入法，在可写文档中清空选区并结束组字。按 `Ctrl+Shift+F8`，等到“WindInput 语音输入 · 豆包”小窗出现，光标在小窗内时再长按右 Alt。看到波形后说话，松开结束，出现核对提示后按一次 Enter。单独在原应用按右 Alt 不会启动清风听写。无需手动切到豆包。
 
 切换文档、光标变化、密码状态、上下文失效或无法获取编辑锁都会放弃写入。前台窗口和编辑控件须在同一进程，TSF 线程须持有编辑焦点。已验证记事本、Chrome 和 Edge 的普通文本框。跨进程嵌入、网页富文本和 Office 仍待验证。此模式不会自动回退到编辑框消息、剪贴板或模拟按键。
 
