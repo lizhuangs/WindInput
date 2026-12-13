@@ -48,6 +48,7 @@ pub(super) fn run() -> Option<()> {
     let mut recorder = Recorder(
         cmd.env_remove("WIND_VOICE_SESSION")
             .env_remove("WIND_VOICE_SESSION_PROVIDER")
+            .env_remove("WIND_VOICE_AUTO_GUEST")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

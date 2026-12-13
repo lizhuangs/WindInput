@@ -26,7 +26,7 @@ fn seed(path: &Path, expiry: u64) {
     }
 }
 
-// 首次申请必须显式发起，预检通过前不能留下可用文件或续期凭据。
+// 默认不自动申请，预检通过前不能留下可用文件或续期凭据。
 #[test]
 fn request_verifies_before_publishing() {
     let dir = tempfile::tempdir().unwrap();
@@ -57,6 +57,53 @@ fn request_verifies_before_publishing() {
         )
         .is_err()
     );
+}
+
+// 显式启用免登录申请后，首次先验证、再落盘，重用时不重复签发。
+#[test]
+fn guest_capture_enrolls_once_before_opening_microphone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    let issue = |operation: &str| {
+        assert_eq!(operation, "guest");
+        Ok(issued("2", "first", now() + 600))
+    };
+    let action = Action::GuestCapture;
+    assert!(manage(&path, action, issue, |_| Err(crate::REJECTED)).is_err());
+    assert!(!path.exists());
+    let first = manage(&path, action, issue, |candidate| {
+        assert!(!path.exists());
+        assert_eq!(candidate.device, "2");
+        Ok(())
+    }).unwrap();
+    assert_eq!(first.token, "first");
+    let cached = manage(&path, action, |_| unreachable!(), |_| unreachable!()).unwrap();
+    assert_eq!(cached.token, first.token);
+    assert!(!fs::read_to_string(&path).unwrap().contains("refresh_token"));
+    seed(&path, 1);
+    let renewed = manage(&path, action, |operation| {
+        assert_eq!(operation, "renew");
+        Ok(issued("2", "renewed", now() + 600))
+    }, |_| Ok(())).unwrap();
+    assert_eq!(renewed.token, "renewed");
+}
+
+// 免登录不能用重新登记覆盖损坏的会话，也不能覆盖预检期间写入的会话。
+#[test]
+fn guest_capture_preserves_existing_files_and_respects_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    let action = Action::GuestCapture;
+    let guard = lock(&path).unwrap();
+    assert!(manage(&path, action, |_| unreachable!(), |_| unreachable!()).is_err());
+    drop(guard);
+    let result = manage(&path, action, |_| Ok(issued("2", "first", now()+600)), |_| {
+        fs::write(&path, "malformed").unwrap();
+        Ok(())
+    });
+    assert_eq!(result.err(),Some(SAVE));
+    assert!(manage(&path, action, |_| unreachable!(), |_| unreachable!()).is_err());
+    assert_eq!(fs::read_to_string(path).unwrap(), "malformed");
 }
 
 // 录音前只在剩余时间不足时续期，手动续期可提前轮换。

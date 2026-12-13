@@ -25,7 +25,9 @@
 3. 显式运行 `wind_input --voice-native --request-session`。授权程序负责交互和签发。清风对返回的会话做无音频联网预检，成功后才创建文件。出现同名文件时退出，不覆盖。
 4. 运行 `wind_input --voice-native --renew-session` 可主动续期。已配置授权程序时，听写子进程在打开麦克风之前检查有效期，剩余时间不超过 90 秒（含已过期）就尝试续期一次。没有到期时间的旧文件只能手动续期。续期失败时保留原文件并停止本次听写，不重放音频。
 
-清风直接启动授权程序，仅传一个参数 `request` 或 `renew`。授权程序分别有 90 秒和 8 秒完成操作。续期须无交互。授权程序自行管理其设备绑定和长期续期凭据，成功以退出码 0 结束，标准输出只写一份不超过 16 KiB 的 UTF-8 JSON。响应需包含上述三个字符串字段及整数 `expires_at`，预检完成后剩余有效期须超过 90 秒。续期要求应用和设备不变、令牌已轮换且有效期延长。不要在程序日志或命令行中输出凭据。
+如果可信授权程序支持免登录签发，可用 `WIND_VOICE_AUTO_GUEST=1` 替代第 3 步。它默认关闭，仍需第 1、2 步。首次听写时仅在指定文件不存在的情况下请求 `guest`，通过无音频联网预检后才保存并开始录音。已有的有效会话直接复用，临近过期时走 `renew`。损坏的文件不会被重新申请覆盖，失败时不会退回交互登录。`--check-session` 始终只检查现有文件，不触发签发。此选项只控制清风调用授权程序的时机，仓库未附带豆包设备签发程序。
+
+清风直接启动授权程序，传入单个参数。`request` 最多等待 90 秒，`guest` 和 `renew` 各 8 秒且须无交互。授权程序自行管理其设备绑定和长期续期凭据，成功以退出码 0 结束，标准输出只写一份不超过 16 KiB 的 UTF-8 JSON。响应需包含上述三个字符串字段及整数 `expires_at`，预检完成后剩余有效期须超过 90 秒。续期要求应用和设备不变、令牌已轮换且有效期延长。不要在程序日志或命令行中输出凭据。
 
 清风只保存这四个字段。申请和续期使用同目录的 `.lock` 文件协调并发，预检通过后从同目录临时文件发布。预检、申请和续期都不采音。退出码 0 表示操作成功，1 表示失败。授权程序和服务端正文不会出现在清风的错误输出中。
 
@@ -39,7 +41,7 @@
 
 - 运行 `cargo test -p wind-voice-asr streaming::tests` 验证本地回环 WebSocket、首尾帧、取消和队列满等情况。用例使用模拟会话，不连接外部服务。
 - 离线运行 `cargo test -p wind-voice-asr -- --ignored --exact tests::synthetic_offline_round_trip`。该用例逐帧解码 Opus，检查模拟服务返回的最终文本，不读取真实会话。
-- 仅在获准联网且已配置授权会话的测试环境中，为单次测试设置 `WIND_VOICE_ALLOW_ONLINE_SYNTHETIC=1` 并运行 `cargo test -p wind-voice-asr -- --ignored --exact tests::synthetic_online_transcription`。该用例会上传指定样本。未获授权时跳过。
+- 仅在获准联网的授权集成环境中，为单次测试设置 `WIND_VOICE_ALLOW_ONLINE_SYNTHETIC=1` 并运行 `cargo test -p wind-voice-asr -- --ignored --exact tests::synthetic_online_transcription`。该用例与正式听写共用授权流程，按配置可能申请或续期会话，成功后流式上传指定样本。未获授权时跳过。
 
 ## Windows 直接在原输入框听写
 

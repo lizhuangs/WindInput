@@ -102,7 +102,16 @@ sh scripts/linux/voice-e2e.sh build/voice
 python3 -B scripts/voice/linux_voice_tests.py
 ```
 
-联网用例仅适用于[专用合成音频环境](README.md)。确保空输出设备与 synthetic 是隔离服务的唯一音源，已导出 `PULSE_SERVER`、`PULSE_SOURCE=synthetic` 和专用 `WIND_VOICE_PREFIX`，不能接入真实麦克风。使用包含“你好”“星期”“语音”的合成中文 WAV。测试先取消一次，再听写一次，仅断言结果，不打印正文。
+联网用例仅适用于[专用合成音频环境](README.md)。使用包含“你好”“星期”“语音”的合成中文 WAV。测试先取消一次，再听写一次，仅断言结果，不打印正文。
+
+验证官方客户端免登录桥接时，下面的命令会创建临时 Wine 前缀、私有 PulseAudio 和显示器，测试结束后销毁前缀。需可用的用户命名空间、tmpfs 和约 2 GiB 可用内存。仅指定自己信任的客户端目录、宿主和合成语音。客户端会联网处理设备信息和音频。通过此测试只能证明官方客户端在测试环境中可以听写，清风原生直连需单独验证。
+
+```sh
+sh scripts/linux/voice-guest-e2e.sh --allow-online-synthetic \
+  build/voice "$DOUBAO_DIR" /path/to/wine_host.exe synthetic.wav
+```
+
+若已有专用隔离环境，确保空输出设备与 synthetic 是隔离服务的唯一音源，已导出 `PULSE_SERVER`、`PULSE_SOURCE=synthetic` 和专用 `WIND_VOICE_PREFIX`，不能接入真实麦克风。
 
 ```sh
 unshare --user --map-root-user --mount --pid --mount-proc --fork --kill-child \

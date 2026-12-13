@@ -218,7 +218,7 @@ fn synthetic_offline_round_trip() {
 fn synthetic_online_transcription() {
     assert!(std::env::var("WIND_VOICE_ALLOW_ONLINE_SYNTHETIC").as_deref() == Ok("1"));
     let pcm = synthetic_pcm();
-    let mut stream = Session::load().unwrap().start_stream().unwrap();
+    let mut stream = Session::for_capture().unwrap().start_stream().unwrap();
     for chunk in pcm.chunks(FRAME_BYTES * 2) {
         stream.push(chunk).unwrap();
         std::thread::sleep(Duration::from_millis(40));

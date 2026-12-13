@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const PROVIDER: &str = "WIND_VOICE_SESSION_PROVIDER";
+const AUTO_GUEST: &str = "WIND_VOICE_AUTO_GUEST";
 const UNAVAILABLE: &str = "Set WIND_VOICE_SESSION_PROVIDER to a trusted authorization executable";
 const FAILED: &str = "Voice authorization provider failed";
 const INVALID: &str = "Invalid authorization response";
@@ -19,6 +20,7 @@ enum Action {
     Request,
     Renew,
     Capture,
+    GuestCapture,
 }
 
 impl Session {
@@ -32,12 +34,16 @@ impl Session {
         managed(Action::Renew).map(drop)
     }
 
-    /// 打开麦克风前按需续期。未配置授权程序时沿用只读文件模式。
+    /// 打开麦克风前检查会话。仅在显式启用免登录签发且文件不存在时请求 guest。
     pub fn for_capture() -> Result<Self, &'static str> {
         if std::env::var_os(PROVIDER).is_none() {
             return Self::load();
         }
-        managed(Action::Capture)
+        managed(if std::env::var(AUTO_GUEST).as_deref() == Ok("1") {
+            Action::GuestCapture
+        } else {
+            Action::Capture
+        })
     }
 }
 
@@ -88,23 +94,28 @@ fn manage(
         }
     }
     let _lock = lock(path)?;
+    if path.is_symlink() {
+        return Err(SAVE);
+    }
+    let exists = path.try_exists().map_err(|_| SAVE)?;
     let previous = if action == Action::Request {
-        if path.try_exists().map_err(|_| SAVE)? {
+        if exists {
             return Err("Voice session already exists. Use --renew-session");
         }
         None
+    } else if action == Action::GuestCapture && !exists {
+        None
     } else {
-        if path.is_symlink() {
-            return Err(SAVE);
-        }
         let current = Session::read_file(path)?;
-        if action == Action::Capture && !current.expires_within(MARGIN)? {
+        if matches!(action, Action::Capture | Action::GuestCapture) && !current.expires_within(MARGIN)? {
             return Ok(current);
         }
         Some(current)
     };
     let operation = if previous.is_some() {
         "renew"
+    } else if action == Action::GuestCapture {
+        "guest"
     } else {
         "request"
     };
@@ -173,6 +184,7 @@ fn invoke(executable: &Path, operation: &str, timeout: Duration) -> Result<Vec<u
         .arg(operation)
         .env_remove("WIND_VOICE_SESSION")
         .env_remove(PROVIDER)
+        .env_remove(AUTO_GUEST)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
