@@ -27,6 +27,7 @@
 #include <fcitx-utils/trackableobject.h>
 #include <fcitx-config/configuration.h>
 #include <fcitx-config/option.h>
+#include <fcitx-config/enum.h>
 #include <fcitx/addonfactory.h>
 #include <fcitx/addoninstance.h>
 #include <fcitx/action.h>
@@ -46,10 +47,13 @@ class X11CandidatePanel;
 class WaylandCandidatePanel;
 class DesktopMotion;
 
-/// 输入法 / addon 的「配置」：只有一项外部工具（设置程序）。Fcitx5 的配置工具（fcitx5-configtool
-/// 5.1.6 起）遇到「整页只有一个 External 项」就直接启动它，不再弹一张空白配置页；更早的版本
-/// 显示一页、页上一个按钮。fcitx5-mozc 用的是同一机制（它的 addon 里没有静态 .desc）。
+enum class VoiceBackend { Follow, External, Bridge };
+FCITX_CONFIG_ENUM_NAME(VoiceBackend, "跟随清风设置", "原生模式", "桥接模式");
+
+/// 默认使用服务下发的模式。保留 Fcitx5 旧配置的「原生模式」作为外部宿主入口。
 FCITX_CONFIGURATION(WindConfig,
+                    fcitx::Option<VoiceBackend> voiceMode{this, "VoiceMode", "语音输入模式（原生模式使用外部组件）",
+                        VoiceBackend::Follow};
                     fcitx::ExternalOption settings{this, "WindSetting", "清风输入法设置",
                                                    settingsPath()};);
 
@@ -69,6 +73,8 @@ public:
     std::string subModeIconImpl(const fcitx::InputMethodEntry& entry, fcitx::InputContext& ic) override;
     std::string subModeLabelImpl(const fcitx::InputMethodEntry& entry, fcitx::InputContext& ic) override;
 
+    void reloadConfig() override;
+    void setConfig(const fcitx::RawConfig& raw) override;
     const fcitx::Configuration* getConfig() const override { return &config_; }
 
 private:
@@ -160,8 +166,10 @@ private:
     /// 按最早的到期时刻（重）设最长保持时间的计时器；没有按住的就不动它（一次性，自然停）。
     void armKeyHoldExpiry();
 
+    bool startVoice(fcitx::InputContext* ic);
+    void handleVoiceAlt(fcitx::KeyEvent& event);
     bool voiceKey(fcitx::KeyEvent& event, int code);
-    bool startVoiceWorker(fcitx::InputContext* ic, bool native);
+    bool useNativeService() const;
     void cancelVoice();
     void voiceStatus(const char* message);
     void voiceError(const char* message);
@@ -193,6 +201,9 @@ private:
     fcitx::TrackableObjectReference<fcitx::InputContext> currentIC_;
     fcitx::EventDispatcher dispatcher_;
     std::string voiceHelper_;
+    std::unique_ptr<fcitx::EventSourceTime> altVoiceTimer_;
+    bool altVoicePending_ = false;
+    bool altVoiceActive_ = false;
     int voiceHeld_ = 0;
     bool voiceReady_ = false;
     std::thread voiceWorker_;

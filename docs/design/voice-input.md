@@ -2,6 +2,8 @@
 
 状态为可选开发版。[模式与配置](../../scripts/voice/README.md)和[验收记录](voice-integration-log.md)区分本地验证与联网验证。默认桥接使用 Windows 豆包输入法或 [Linux Wine 宿主](../../scripts/voice/LINUX.md)。实验性原生模式由清风服务以 `--voice-native` 独立子进程采音，`wind-voice-asr` 处理豆包输入法协议。两个前端各自校验原输入位置。百度 6.2.1.16 留作独立研究项。
 
+Deepin 上另有一条已验证的[社区语音适配路径](doubao-linux-asr.md)，文档记录其云端协议、验证范围及接入清风单次听写宿主的方案。
+
 ## 1. 接口证据与边界
 
 下表仅对应指定 Windows 安装包的静态分析。豆包包内的 Inno Setup 数据流从文件偏移 970240 的 `zlb` 标记开始，按 LZMA1 解压后根据 PE 头和目录定位下表切片。偏移相对解压流起点。切片用于读表，未还原安装器的全部变换，不能用作运行文件。百度从 NSIS 直接提取。

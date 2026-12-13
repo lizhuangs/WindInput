@@ -225,7 +225,8 @@ def main():
     if os.getpid() != 1:
         raise RuntimeError("Private PID namespace required")
     os.umask(0o077)
-    prefix = Path(os.environ["WIND_VOICE_PREFIX"])
+    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    prefix = Path(os.environ.get("WIND_VOICE_PREFIX") or data / "WindInput/voice-wine")
     if not prefix.is_absolute():
         raise ValueError("Expected absolute prefix")
     wine = shutil.which("wine64") or shutil.which("wine") or "/usr/lib/wine/wine64"

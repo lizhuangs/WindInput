@@ -277,9 +277,7 @@ bool isSwitchEvent(const fcitx::InputContextEvent& event)
 WindEngine::WindEngine(fcitx::Instance* instance) : instance_(instance)
 {
     dispatcher_.attach(&instance_->eventLoop());
-    if (auto path = std::getenv("WIND_INPUT_VOICE"); path && *path == '/') {
-        voiceHelper_ = path;
-    }
+    reloadConfig();
     voiceWatch_ = instance_->watchEvent(
         fcitx::EventType::InputContextSurroundingTextUpdated, fcitx::EventWatcherPhase::Default,
         [this](fcitx::Event&) {
@@ -1100,7 +1098,7 @@ void WindEngine::keyEvent(const fcitx::InputMethodEntry&, fcitx::KeyEvent& event
     uint32_t sym = uint32_t(key.sym());
     uint32_t states = uint32_t(key.states());
     int code = key.code() != 0 ? key.code() : -int(sym); // 无硬件键码（DBus 合成）时退到 keysym
-    if ((voiceHeld_ || mode_.nativeVoice() || !voiceHelper_.empty()) && voiceKey(event, code)) {
+    if ((voiceHeld_ || useNativeService() || !voiceHelper_.empty()) && voiceKey(event, code)) {
         event.filterAndAccept();
         return;
     }

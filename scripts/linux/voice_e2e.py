@@ -121,7 +121,7 @@ async def run():
         while not (work / "native-cancelled").exists():
             await asyncio.sleep(0.05)
     assert not context.commits
-    if not os.environ.get("WIND_INPUT_VOICE"):
+    if not Path(os.environ["WIND_INPUT_VOICE"]).is_file():
         await unbound()
         print("voice_native_e2e=passed")
         return
@@ -143,6 +143,53 @@ async def run():
         await asyncio.sleep(0.1)
     assert context.commits == ["清风语音"]
     context.commits.clear()
+    from dbus_next import Variant
+    controller = await bus.introspect(SERVICE, "/controller")
+    ctl = bus.get_proxy_object(SERVICE, "/controller", controller).get_interface(
+        "org.fcitx.Fcitx.Controller1")
+    uri = "fcitx://config/addon/windinput"
+    backend, _ = await ctl.call_get_config(uri)
+    assert backend.value["VoiceMode"].value == "跟随清风设置"
+
+    async def select_backend(mode):
+        await ctl.call_set_config(uri, Variant("a{sv}", {"VoiceMode": Variant("s", mode)}))
+        current, _ = await ctl.call_get_config(uri)
+        assert current.value["VoiceMode"].value == mode
+
+    key = context.ic.call_process_key_event
+
+    async def hold_alt(expected):
+        await key(0xFFEA, 108, 0, False, 0)
+        await wait_ready()
+        assert not context.commits
+        await key(0xFFEA, 108, 8, True, 0)
+        async with asyncio.timeout(5):
+            while not context.commits:
+                await asyncio.sleep(0.05)
+        assert context.commits == [expected]
+        context.commits.clear()
+
+    # 按住期间切换后端，不能在新后端启动录音。
+    await key(0xFFEA, 108, 0, False, 0)
+    await select_backend("原生模式")
+    await asyncio.sleep(0.55)
+    await key(0xFFEA, 108, 8, True, 0)
+    assert not context.commits and not (work / "ready").exists()
+    await hold_alt("外部听写")
+    await configure(0x77, native=True)
+    await key(0xFFEA, 108, 0, False, 0)
+    await wait_ready()
+    await select_backend("桥接模式")
+    await key(0xFFEA, 108, 8, True, 0)
+    async with asyncio.timeout(3):
+        while not (work / "external-cancelled").exists():
+            await asyncio.sleep(0.05)
+    assert not context.commits
+    await hold_alt("清风语音")
+    await select_backend("跟随清风设置")
+    await hold_alt("清风原生")
+    await configure(0x77)
+    await hold_alt("清风语音")
     await configure(0x78)
     await shortcut(f9=True)
     await configure(0)
