@@ -2,6 +2,27 @@
 //! （reload_user_config 走磁盘 IO 不在此测；这里测其核心——从配置重建派生状态。）
 use super::*;
 
+/// 未绑定快捷键也必须传递独立右 Alt；切换模式不能沿用社区标记。
+#[cfg(all(target_os = "linux", feature = "desktop-ui"))]
+#[test]
+fn voice_backend_survives_unbound_shortcut() {
+    let flags = |cfg: &Config| {
+        let bundle = ConfigBundle::build(cfg.clone(), &Default::default());
+        bundle.compiled_hotkeys.key_down_tsf_hashes().into_iter()
+            .filter(|hash| hash & 0x0800_0000 != 0).collect::<Vec<_>>()
+    };
+    let mut cfg = Config::default();
+    assert_eq!(flags(&cfg), [0x0880_0000]);
+    cfg.keys.voice_mode = "community".into();
+    cfg.keys.voice_community_alt = true;
+    assert_eq!(flags(&cfg), [0x0b80_0000]);
+    cfg.keys.voice_enabled = true;
+    let key = hotkey::parse_voice_hotkey(&cfg.keys.voice_input).unwrap();
+    assert_eq!(flags(&cfg), [0x0b80_0000 | key]);
+    cfg.keys.voice_mode = "native".into();
+    assert_eq!(flags(&cfg), [0x0c80_0000 | key]);
+}
+
 /// 方案级 `[session_actions]` 的键**必须**进 TSF 转发表。
 ///
 /// 不进表的后果不是「优先级低」而是**服务端根本收不到这个键**——C++ 按转发表决定送不

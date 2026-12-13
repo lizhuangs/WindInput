@@ -1,13 +1,28 @@
 use super::*;
 use std::collections::BTreeSet;
 
+/// 会话路径允许留空，错误中不能包含误粘贴的会话内容。
+#[test]
+fn voice_session_path_validation() {
+    for path in ["", "/tmp/voice session.json"] {
+        assert!(validate("keys.voice_native_session", &toml::Value::from(path)).is_ok());
+    }
+    for path in ["relative", "{secret}", "/secret\nline"] {
+        let err = validate("keys.voice_native_session", &toml::Value::from(path)).unwrap_err();
+        assert!(!err.to_string().contains("secret"));
+    }
+}
+
 /// 升级旧配置时保留桥接行为，直连需要显式选择。
 #[test]
 fn voice_mode_defaults_to_bridge_and_checks_choices() {
     assert_eq!(Config::default().keys.voice_mode, "bridge");
     let legacy = Config::from_toml_value("[keys]\nvoice_enabled = true".parse().unwrap()).unwrap();
     assert_eq!(legacy.keys.voice_mode, "bridge");
-    for mode in ["bridge", "native"] {
+    assert!(!legacy.keys.voice_community_alt);
+    assert!(!legacy.keys.voice_smart_organize);
+    assert!(legacy.keys.voice_native_session.is_empty());
+    for mode in ["bridge", "native", "community"] {
         assert!(validate("keys.voice_mode", &toml::Value::from(mode)).is_ok());
     }
     assert!(validate("keys.voice_mode", &toml::Value::from("other")).is_err());

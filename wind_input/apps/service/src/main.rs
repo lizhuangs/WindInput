@@ -120,6 +120,9 @@ fn attach_parent_console() {
 #[cfg(any(windows, target_os = "linux"))]
 mod voice_native;
 
+#[cfg(target_os = "linux")]
+mod voice_migration;
+
 fn main() {
     // CLI 子命令（config/schema/...）：在服务启动前拦截，处理完即退出。
     // 注意保持在单例检查之前——CLI 进程不该被「另一实例已运行」挡掉。
@@ -314,6 +317,11 @@ fn main() {
     // 本用户确有 config.toml 时落一个本地标记（幂等），下次开机 `probe_user_config` 据此区分
     // 「默认用户（不等）」与「定制用户但漫游未挂载（要等）」。只在服务启动路径写，不进 load()。
     wind_config::Config::mark_user_config_seen_if_present();
+
+    #[cfg(target_os = "linux")]
+    if voice_migration::migrate().is_err() {
+        warn!("Could not migrate Fcitx5 voice preferences");
+    }
 
     // 清理用户层里的陈旧键（幂等）：与默认相同的冗余键（否则日后默认改了用户仍停在旧值）
     // 与 `RETIRED_KEYS` 退役键。须在 wait_user_config_ready 之后。

@@ -1900,7 +1900,7 @@ async def settings_cases(bus, im):
     await wait_menus_gone()
     sh("xdotool", "mousemove", "5", "5")
 
-    # 两个配置入口均提供听写模式选择器与清风设置程序。
+    # 两个入口统一打开清风设置，避免出现第二套听写选项。
     intro = await bus.introspect(SERVICE, "/controller")
     ctl = bus.get_proxy_object(SERVICE, "/controller", intro).get_interface(
         "org.fcitx.Fcitx.Controller1")
@@ -1916,8 +1916,8 @@ async def settings_cases(bus, im):
         options = {opt[0]: opt for opt in opts}
         settings = options.get("WindSetting")
         external = settings[4]["External"].value if settings and "External" in settings[4] else ""
-        check(f"配置：{uri} 提供听写模式选择器和设置程序",
-              options.get("VoiceMode", [None, None])[1] == "Enum"
+        check(f"配置：{uri} 只提供清风设置程序",
+              set(options) == {"WindSetting"}
               and external == os.environ.get("WIND_INPUT_SETTING"),
               f"desc={desc} {err}")
     # 照配置工具的做法把 External 当命令启动（QProcess::startDetached），确认它真能拉起来。

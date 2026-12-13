@@ -4989,9 +4989,18 @@ pub struct KeysConfig {
     /// 允许当前输入法启动豆包听写。
     #[serde(default)]
     pub voice_enabled: bool,
-    /// bridge 通过豆包输入法听写，native 使用豆包输入法语音协议。
+    /// bridge 通过豆包输入法听写，native 使用授权会话，community 使用 Linux 社区桥接。
     #[serde(default = "default_voice_mode")]
     pub voice_mode: String,
+    /// Linux 原生听写会话文件绝对路径，留空沿用环境变量。
+    #[serde(default)]
+    pub voice_native_session: String,
+    /// 社区桥接下即使未绑定听写快捷键也允许右 Alt 听写。
+    #[serde(default)]
+    pub voice_community_alt: bool,
+    /// 智能整理偏好，仅支持该能力的后端可启用。
+    #[serde(default)]
+    pub voice_smart_organize: bool,
     /// 听写入口组合键，关闭听写时保留。
     #[serde(default = "default_voice_input")]
     pub voice_input: String,
@@ -5300,6 +5309,9 @@ impl Default for KeysConfig {
             take_screenshot: default_take_screenshot(),
             voice_enabled: false,
             voice_mode: default_voice_mode(),
+            voice_native_session: String::new(),
+            voice_community_alt: false,
+            voice_smart_organize: false,
             voice_input: default_voice_input(),
             softkeyboard: default_softkeyboard(),
             global_hotkeys: Vec::new(),

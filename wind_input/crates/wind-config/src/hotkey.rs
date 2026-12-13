@@ -652,7 +652,8 @@ impl Compiler {
 
         // 预留或未知模式不能回落到桥接，也不能吞掉应用快捷键。
         if h.voice_enabled
-            && matches!(h.voice_mode.as_str(), "bridge" | "native")
+            && (matches!(h.voice_mode.as_str(), "bridge" | "native")
+                || (cfg!(target_os = "linux") && h.voice_mode == "community"))
             && let Some(raw) = parse_voice_hotkey(&h.voice_input)
             && result.match_key_down(raw).is_none()
         {

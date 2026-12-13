@@ -70,16 +70,29 @@ std::optional<ModeStatus> modeStatusOf(const Frame& frame)
                 // 与 ConfigBundle::build 的 Linux 状态帧约定一致，低 20 位是修饰键和 VK。
                 constexpr uint32_t voiceFlag = 0x08000000u;
                 constexpr uint32_t nativeFlag = 0x04000000u;
+                constexpr uint32_t communityFlag = 0x02000000u;
+                constexpr uint32_t altFlag = 0x01000000u;
+                constexpr uint32_t managedFlag = 0x00800000u;
+                constexpr uint32_t shortcutMask = 0x000fffffu;
+                constexpr uint32_t options = nativeFlag | communityFlag | altFlag | managedFlag;
                 // STATE_PUSH 的两个计数恒为零，不代表用户清除了绑定。
                 if (frame.cmd != CMD_STATE_PUSH) {
-                    m.voiceShortcut = 0;
+                    m.voice.emplace().managed = false;
                 }
-                for (uint32_t i = 0; i < down && m.voiceShortcut.has_value(); ++i) {
+                for (uint32_t i = 0; i < down && m.voice; ++i) {
                     uint32_t hash = 0;
                     std::memcpy(&hash, p.data() + 12 + i * 4, 4);
-                    if ((hash & 0xfff00000u & ~nativeFlag) == voiceFlag) {
-                        m.voiceShortcut = hash & 0x000fffffu;
-                        m.nativeVoice = (hash & nativeFlag) != 0;
+                    if ((hash & ~(shortcutMask | options)) == voiceFlag) {
+                        const bool managed = hash & managedFlag;
+                        if ((!managed && (hash & (communityFlag | altFlag)))
+                            || ((hash & nativeFlag) && (hash & communityFlag))) {
+                            continue;
+                        }
+                        m.voice->managed = managed;
+                        m.voice->shortcut = hash & shortcutMask;
+                        m.voice->mode = (hash & nativeFlag) ? VoiceMode::Native
+                            : (hash & communityFlag) ? VoiceMode::Community : VoiceMode::Bridge;
+                        m.voice->communityAlt = (hash & communityFlag) && (hash & altFlag);
                         break;
                     }
                 }
@@ -109,9 +122,8 @@ bool ModeIndicator::update(const Frame& frame)
     const std::string icon = iconName();
     const std::string text = label();
     chinese_ = st->chinese;
-    if (st->voiceShortcut) {
-        voiceShortcut_ = *st->voiceShortcut;
-        nativeVoice_ = st->nativeVoice;
+    if (st->voice) {
+        voice_ = *st->voice;
     }
     if (st->capsLock) {
         caps_ = *st->capsLock;

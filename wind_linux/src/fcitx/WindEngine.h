@@ -27,7 +27,6 @@
 #include <fcitx-utils/trackableobject.h>
 #include <fcitx-config/configuration.h>
 #include <fcitx-config/option.h>
-#include <fcitx-config/enum.h>
 #include <fcitx/addonfactory.h>
 #include <fcitx/addoninstance.h>
 #include <fcitx/action.h>
@@ -47,17 +46,7 @@ class X11CandidatePanel;
 class WaylandCandidatePanel;
 class DesktopMotion;
 
-enum class VoiceBackend { Follow, Native, Bridge, External };
-FCITX_CONFIG_ENUM_NAME(VoiceBackend, "跟随清风设置", "清风原生模式", "桥接模式", "社区豆包桥接");
-
-/// 默认使用服务下发的模式。保留 Fcitx5 旧配置的「原生模式」作为外部宿主入口。
 FCITX_CONFIGURATION(WindConfig,
-                    fcitx::Option<VoiceBackend> voiceMode{this, "VoiceMode", "语音输入模式（云服务暂未开放）",
-                        VoiceBackend::Follow};
-                    fcitx::Option<std::string> sessionFile{this, "VoiceSessionFile",
-                        "清风原生会话文件（绝对路径，留空使用环境变量）", ""};
-                    fcitx::Option<bool> nativeHold{this, "NativeHold",
-                        "单独启用社区豆包桥接右 Alt 听写（音频发送至豆包云端）", false};
                     fcitx::ExternalOption settings{this, "WindSetting", "清风输入法设置",
                                                    settingsPath()};);
 
@@ -78,7 +67,6 @@ public:
     std::string subModeLabelImpl(const fcitx::InputMethodEntry& entry, fcitx::InputContext& ic) override;
 
     void reloadConfig() override;
-    void setConfig(const fcitx::RawConfig& raw) override;
     const fcitx::Configuration* getConfig() const override { return &config_; }
 
 private:
@@ -173,7 +161,8 @@ private:
     bool startVoice(fcitx::InputContext* ic);
     void handleVoiceAlt(fcitx::KeyEvent& event);
     bool voiceKey(fcitx::KeyEvent& event, int code);
-    bool useNativeService() const;
+    VoiceMode voiceMode() const;
+    bool voiceAvailable() const;
     bool voiceHoldEnabled() const;
     void refreshVoiceStandby();
     void watchVoiceStandby();
@@ -209,6 +198,10 @@ private:
     fcitx::TrackableObjectReference<fcitx::InputContext> currentIC_;
     fcitx::EventDispatcher dispatcher_;
     std::string voiceHelper_;
+    std::string communityHelper_;
+    std::optional<VoiceMode> legacyVoiceMode_;
+    std::string legacySessionFile_;
+    bool legacyCommunityAlt_ = false;
     bool voiceBridgeBinary_ = false;
     std::string standbyPath_;
     VoiceStandby voiceStandby_;

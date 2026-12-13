@@ -2,6 +2,12 @@ use super::*;
 use std::io::Cursor;
 use tungstenite::protocol::Role;
 
+/// 设置页的相对路径不能被解释为进程工作目录下的授权文件。
+#[test]
+fn capture_rejects_relative_session_path() {
+    assert!(Session::for_capture_at(std::path::Path::new("relative.json")).is_err());
+}
+
 #[derive(Default)]
 struct MockStream {
     input: Cursor<Vec<u8>>,

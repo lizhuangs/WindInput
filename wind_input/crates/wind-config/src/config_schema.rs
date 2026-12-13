@@ -601,7 +601,10 @@ static REGISTRY: &[ConfigField] = &[
     f("keys.quick_input_select", Str),
     f("keys.take_screenshot", Str),
     f("keys.voice_enabled", Bool),
-    f("keys.voice_mode", Enum(&["bridge", "native"])),
+    f("keys.voice_mode", Enum(&["bridge", "native", "community"])),
+    f("keys.voice_native_session", Str),
+    f("keys.voice_community_alt", Bool),
+    f("keys.voice_smart_organize", Bool),
     f("keys.voice_input", Str),
     f("keys.softkeyboard", Str),
     f("keys.global_hotkeys", StrList),
@@ -1345,6 +1348,17 @@ pub fn validate(key: &str, value: &toml::Value) -> Result<(), ValidateError> {
         FieldType::StructList => value.is_array(),
     };
     if type_ok {
+        // 仅接收 Linux 文件路径，避免把误粘贴的授权内容回显到错误信息。
+        if key == "keys.voice_native_session"
+            && let Some(path) = value.as_str()
+            && !path.is_empty()
+            && (!path.starts_with('/') || path.chars().any(char::is_control))
+        {
+            return Err(ValidateError::EnumOutOfRange {
+                allowed: &["", "<Linux 绝对路径>"],
+                got: "<已隐藏>".to_string(),
+            });
+        }
         // 分配格的值：空串（删除）/ none / inherit / 形状合法的模板 id。
         if let (Some(CommentDynKey::Cell { .. }), Some(v)) = (comment_dyn_key(key), value.as_str())
             && !v.is_empty()

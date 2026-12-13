@@ -1176,9 +1176,15 @@ take_screenshot = "ctrl+shift+f11"
 
 # 启用清风的语音输入快捷键。识别时会联网发送语音。
 voice_enabled = false
-# bridge 使用豆包输入法。native 直接使用豆包输入法语音协议，需要已授权的设备会话。
+# bridge 使用豆包输入法，native 使用已授权的设备会话，community 使用 Linux 社区豆包桥接。
 # 云端模式尚未开放，不能将 cloud 设为当前模式。
 voice_mode = "bridge"
+# Linux 原生模式使用的会话文件绝对路径，留空沿用环境变量。
+voice_native_session = ""
+# 社区豆包桥接模式下，未绑定听写快捷键时也允许按住右 Alt 听写。
+voice_community_alt = false
+# 智能整理偏好。当前社区桥接尚未支持，设置页暂不可启用。
+voice_smart_organize = false
 # 听写快捷键。关闭时保留组合键，设为 "none" 或空串可取消绑定。
 voice_input = "ctrl+shift+f8"
 # 软键盘面板的开关键，清空表示不绑（面板仍可从工具栏与主菜单打开）。

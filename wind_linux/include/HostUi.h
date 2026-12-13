@@ -6,6 +6,7 @@
 #pragma once
 
 #include "Codec.h"
+#include "VoiceSession.h"
 
 #include <cstdint>
 #include <optional>
@@ -25,6 +26,20 @@ std::string userHicolorDir();
 /// 在这里先建一次（服务端写之前也会建）。
 bool ensureIconDirs(const std::string& root);
 
+/// 新服务即使没有快捷键也会下发模式，避免旧 Fcitx5 选项覆盖清风设置。
+struct VoiceBinding {
+    uint32_t shortcut = 0;
+    VoiceMode mode = VoiceMode::Bridge;
+    bool communityAlt = false;
+    bool managed = true;
+
+    bool operator!=(const VoiceBinding& other) const
+    {
+        return shortcut != other.shortcut || mode != other.mode
+            || communityAlt != other.communityAlt || managed != other.managed;
+    }
+};
+
 /// 状态帧里与托盘图标有关的那几项。
 struct ModeStatus {
     bool chinese = true;
@@ -32,8 +47,7 @@ struct ModeStatus {
     /// 才说得上来；`MODE_PUSH` 只有中英 / 全角 / 标点三位，不能拿它的「没置位」当「没开」。
     std::optional<bool> capsLock;
     /// 完整热键表中没有听写键时为 0，增量状态不改变绑定。
-    std::optional<uint32_t> voiceShortcut;
-    bool nativeVoice = false;
+    std::optional<VoiceBinding> voice;
     /// 服务端算好的模式主字（`mode_icon_label`：有效中文取方案标签、大写锁定取 `[ui.labels]
     /// caps_lock`、英文取 `english`），同样只在完整状态帧里有。
     std::optional<std::string> label;
@@ -68,9 +82,8 @@ public:
     bool known() const { return chinese_.has_value(); }
     bool chinese() const { return chinese_.value_or(true); }
     bool capsLock() const { return caps_; }
-    uint32_t voiceShortcut() const { return voiceShortcut_; }
-    bool nativeVoice() const { return nativeVoice_; }
-    void clearVoiceShortcut() { voiceShortcut_ = 0; nativeVoice_ = false; }
+    const VoiceBinding& voice() const { return voice_; }
+    void clearVoiceShortcut() { voice_ = {}; }
 
     /// 托盘 / 面板图标名：运行时图标（`dynamicIconName`）在就用它，否则种子（`seedIconName`）；
     /// 未知时为空，Fcitx5 据此退回条目图标。
@@ -100,8 +113,7 @@ public:
 private:
     std::optional<bool> chinese_;
     bool caps_ = false;
-    uint32_t voiceShortcut_ = 0;
-    bool nativeVoice_ = false;
+    VoiceBinding voice_;
     /// 按状态分存的标签：本端大写锁定翻转时不必等服务端再发一帧就能给出对的字；
     /// 且大写锁定 / 英文态下服务端发的是 caps / english 标签，不能拿它覆盖方案标签。
     std::string schemaLabel_ = "中";

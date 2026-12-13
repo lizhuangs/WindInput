@@ -92,26 +92,49 @@ int main()
         frame.payload[4] = 1;
         putU32(frame.payload, 0x08030077u);
         mode.update(frame);
-        CHECK(mode.voiceShortcut() == 0x00030077u);
-        CHECK(!mode.nativeVoice());
+        CHECK(mode.voice().shortcut == 0x00030077u);
+        CHECK(mode.voice().mode == VoiceMode::Bridge && !mode.voice().managed);
         frame.payload[15] = 0x0c;
         mode.update(frame);
-        CHECK(mode.voiceShortcut() == 0x00030077u);
-        CHECK(mode.nativeVoice());
+        CHECK(mode.voice().shortcut == 0x00030077u);
+        CHECK(mode.voice().mode == VoiceMode::Native && !mode.voice().managed);
         mode.update(modePush(STATUS_CHINESE_MODE));
         mode.update(statusFrame(CMD_STATE_PUSH, 0, "中"));
-        CHECK(mode.voiceShortcut() == 0x00030077u);
-        CHECK(mode.nativeVoice());
+        CHECK(mode.voice().shortcut == 0x00030077u);
+        CHECK(mode.voice().mode == VoiceMode::Native);
         mode.update(statusFrame(CMD_STATUS_UPDATE, 0, "", 2));
-        CHECK(mode.voiceShortcut() == 0);
-        CHECK(!mode.nativeVoice());
+        CHECK(mode.voice().shortcut == 0);
+        CHECK(mode.voice().mode == VoiceMode::Bridge);
         mode.update(frame);
         mode.clearVoiceShortcut();
-        CHECK(mode.voiceShortcut() == 0 && !mode.nativeVoice());
+        CHECK(mode.voice().shortcut == 0 && mode.voice().mode == VoiceMode::Bridge);
         // 原生标志不能单独把其它功能的快捷键变成听写键。
         frame.payload[15] = 0x04;
         mode.update(frame);
-        CHECK(mode.voiceShortcut() == 0 && !mode.nativeVoice());
+        CHECK(mode.voice().shortcut == 0 && mode.voice().mode == VoiceMode::Bridge);
+    }
+    CASE("新版清风设置接管模式，社区独立右 Alt 不要求快捷键");
+    {
+        ModeIndicator mode;
+        auto frame = statusFrame(CMD_ACTIVATION_STATUS_PUSH, 0, "");
+        frame.payload[4] = 1;
+        putU32(frame.payload, 0x0b800000u);
+        mode.update(frame);
+        CHECK(mode.voice().mode == VoiceMode::Community && mode.voice().managed);
+        CHECK(mode.voice().shortcut == 0 && mode.voice().communityAlt);
+        mode.update(statusFrame(CMD_STATE_PUSH, 0, "中"));
+        CHECK(mode.voice().communityAlt);
+        frame.payload[15] = 0x09;
+        mode.update(frame);
+        CHECK(mode.voice().mode == VoiceMode::Bridge && !mode.voice().communityAlt);
+        frame.payload[15] = 0x0c;
+        mode.update(frame);
+        CHECK(mode.voice().mode == VoiceMode::Native && mode.voice().managed);
+        frame.payload[15] = 0x0e;
+        mode.update(frame);
+        CHECK(mode.voice().mode == VoiceMode::Bridge && !mode.voice().communityAlt);
+        mode.clearVoiceShortcut();
+        CHECK(mode.voice().managed && !mode.voice().communityAlt);
     }
     CASE("四种状态帧都以 flags 开头，按 STATUS_CHINESE_MODE 取模式");
     for (uint16_t cmd : {CMD_MODE_PUSH, CMD_STATUS_UPDATE, CMD_STATE_PUSH, CMD_ACTIVATION_STATUS_PUSH}) {

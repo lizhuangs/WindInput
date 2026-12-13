@@ -67,10 +67,11 @@ async def run():
     writer = await asyncio.wait_for(connected, timeout=5)
     server.close()
 
-    async def configure(vk, *, native=False):
-        payload = struct.pack("<III", 1, int(bool(vk)), 0)
-        if vk:
-            payload += struct.pack("<I", (0x0C030000 if native else 0x08030000) | vk)
+    async def configure(vk, *, native=False, community=False, hold=False, managed=True):
+        flags = 0x08000000 | (0x00800000 if managed else 0)
+        flags |= 0x04000000 if native else 0x02000000 if community else 0
+        flags |= 0x01000000 if hold else 0
+        payload = struct.pack("<IIII", 1, 1, 0, flags | (0x30000 | vk if vk else 0))
         writer.write(struct.pack("<HHI", 0x1001, 0x020C, len(payload)) + payload)
         await writer.drain()
         await asyncio.sleep(0.2)
@@ -147,24 +148,17 @@ async def run():
         await asyncio.sleep(0.1)
     assert context.commits == ["清风语音"]
     context.commits.clear()
-    from dbus_next import Variant
     controller = await bus.introspect(SERVICE, "/controller")
     ctl = bus.get_proxy_object(SERVICE, "/controller", controller).get_interface(
         "org.fcitx.Fcitx.Controller1")
     uri = "fcitx://config/addon/windinput"
-    backend, _ = await ctl.call_get_config(uri)
-    assert backend.value["VoiceMode"].value == "跟随清风设置"
-    assert backend.value["NativeHold"].value == "False"
-
-    async def select_backend(mode, *, native_hold=False):
-        await ctl.call_set_config(uri, Variant("a{sv}", {
-            "VoiceMode": Variant("s", mode),
-            "VoiceSessionFile": Variant("s", "/fixture/session" if mode == "清风原生模式" else ""),
-            "NativeHold": Variant("s", str(native_hold)),
-        }))
-        current, _ = await ctl.call_get_config(uri)
-        assert current.value["VoiceMode"].value == mode
-        assert current.value["NativeHold"].value == str(native_hold)
+    _, desc = await ctl.call_get_config(uri)
+    assert [opt[0] for opt in desc[0][1]] == ["WindSetting"]
+    # 旧配置对旧服务仍有效，但不能覆盖新服务的模式、会话或独立长按。
+    legacy = Path(os.environ["FCITX_CONFIG_HOME"]) / "conf/windinput.conf"
+    legacy.parent.mkdir(exist_ok=True)
+    legacy.write_text("VoiceMode=清风原生模式\nVoiceSessionFile=/fixture/session\nNativeHold=True\n")
+    await ctl.call_reload_addon_config("windinput")
 
     key = context.ic.call_process_key_event
 
@@ -181,32 +175,31 @@ async def run():
 
     # 按住期间切换后端，不能在新后端启动录音。
     await key(0xFFEA, 108, 0, False, 0)
-    await select_backend("社区豆包桥接")
+    await configure(0x77, community=True)
     await asyncio.sleep(0.55)
     await key(0xFFEA, 108, 8, True, 0)
     assert not context.commits and not (work / "ready").exists()
     await hold_alt("外部听写")
     # 无服务快捷键时，只有显式选择独立宿主并开启长按才可启动。
-    await configure(0)
-    for mode, enabled in (("社区豆包桥接", False), ("跟随清风设置", True), ("桥接模式", True)):
-        await select_backend(mode, native_hold=enabled)
+    for options in (dict(community=True), dict(native=True, hold=True), dict(hold=True)):
+        await configure(0, **options)
         await key(0xFFEA, 108, 0, False, 0)
         await asyncio.sleep(0.55)
         await key(0xFFEA, 108, 8, True, 0)
         assert not context.commits and not (work / "ready").exists()
-    await select_backend("社区豆包桥接", native_hold=True)
+    await configure(0, community=True, hold=True)
     await unbound()
     await hold_alt("外部听写")
     # 长按尚未触发时关闭开关，已排队的定时器必须失效。
     await key(0xFFEA, 108, 0, False, 0)
-    await select_backend("社区豆包桥接")
+    await configure(0, community=True)
     await asyncio.sleep(0.55)
     await key(0xFFEA, 108, 8, True, 0)
     assert not context.commits and not (work / "ready").exists()
-    await configure(0x77, native=True)
+    await configure(0x77, community=True)
     await key(0xFFEA, 108, 0, False, 0)
     await wait_ready()
-    await select_backend("桥接模式")
+    await configure(0x77)
     await key(0xFFEA, 108, 8, True, 0)
     async with asyncio.timeout(3):
         # 收到取消时宿主仍在运行，等插件回收该进程后再模拟下一次长按。
@@ -217,13 +210,12 @@ async def run():
             await asyncio.sleep(0.05)
     assert not context.commits
     await hold_alt("清风语音")
-    await select_backend("跟随清风设置")
+    await configure(0x77, native=True)
     await hold_alt("清风原生")
     await configure(0x77)
     await hold_alt("清风语音")
-    await select_backend("清风原生模式")
+    await configure(0x77, managed=False)
     await hold_alt("指定会话")
-    await select_backend("跟随清风设置")
     await configure(0x78)
     await shortcut(f9=True)
     await configure(0)

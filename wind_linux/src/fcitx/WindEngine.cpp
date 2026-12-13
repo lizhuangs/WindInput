@@ -891,12 +891,11 @@ bool WindEngine::applyResponse(fcitx::InputContext* ic, const Frame& resp, bool 
 
 void WindEngine::noteMode(const Frame& frame)
 {
-    const auto previous = mode_.voiceShortcut();
-    const bool native = mode_.nativeVoice();
+    const auto previous = mode_.voice();
     if (mode_.update(frame)) {
         refreshModeIcon();
     }
-    if (previous != mode_.voiceShortcut() || native != mode_.nativeVoice()) {
+    if (previous != mode_.voice()) {
         cancelVoice();
         refreshVoiceStandby();
     }
@@ -1116,7 +1115,7 @@ void WindEngine::keyEvent(const fcitx::InputMethodEntry&, fcitx::KeyEvent& event
     uint32_t sym = uint32_t(key.sym());
     uint32_t states = uint32_t(key.states());
     int code = key.code() != 0 ? key.code() : -int(sym); // 无硬件键码（DBus 合成）时退到 keysym
-    if ((voiceHeld_ || useNativeService() || !voiceHelper_.empty()) && voiceKey(event, code)) {
+    if ((voiceHeld_ || voiceAvailable()) && voiceKey(event, code)) {
         event.filterAndAccept();
         return;
     }

@@ -33,61 +33,59 @@ bool editable(fcitx::InputContext* ic)
         && (!st.isValid() || st.cursor() == st.anchor());
 }
 
-} // namespace
-
-void WindEngine::setConfig(const fcitx::RawConfig& raw)
+std::string voiceProgram(bool community)
 {
-    const auto previous = *config_.voiceMode;
-    const auto previousFile = *config_.sessionFile;
-    const bool previousHold = *config_.nativeHold;
-    config_.load(raw, true);
-    if (previous != *config_.voiceMode || previousHold != *config_.nativeHold
-        || previousFile != *config_.sessionFile) {
-        cancelVoice();
-    }
-    fcitx::safeSaveAsIni(config_, "conf/windinput.conf");
-    reloadConfig();
-}
-
-void WindEngine::reloadConfig()
-{
-    fcitx::RawConfig raw;
-    fcitx::readAsIni(raw, "conf/windinput.conf");
-    // 旧版“原生模式”是社区独立宿主，升级时保留实际后端。
-    if (auto mode = raw.get("VoiceMode")) {
-        if (mode->value() == "原生模式") {
-            mode->setValue(VoiceBackendToString(VoiceBackend::External));
-        }
-    } else {
-        const auto legacy = raw.get("NativeVoice");
-        const auto fallback = !legacy ? VoiceBackend::Follow
-            : legacy->value() == "True" ? VoiceBackend::External : VoiceBackend::Bridge;
-        raw.setValueByPath("VoiceMode", VoiceBackendToString(fallback));
-    }
-    const auto previous = *config_.voiceMode;
-    const auto previousFile = *config_.sessionFile;
-    const bool previousHold = *config_.nativeHold;
-    config_.load(raw);
-    const bool external = *config_.voiceMode == VoiceBackend::External;
-    const char* helper = std::getenv(external ? "WIND_INPUT_NATIVE_VOICE" : "WIND_INPUT_VOICE");
+    const char* helper = std::getenv(community ? "WIND_INPUT_NATIVE_VOICE" : "WIND_INPUT_VOICE");
     if (!helper || !*helper) {
-        helper = external ? WIND_NATIVE_VOICE : WIND_DOUBAO_VOICE;
+        helper = community ? WIND_NATIVE_VOICE : WIND_DOUBAO_VOICE;
     }
     // 旧开发包将脚本绝对路径写入环境变量。升级后只查找同目录的新程序。
     std::filesystem::path program(helper);
-    if (!external && program.filename() == "linux_voice.py") {
+    if (!community && program.filename() == "linux_voice.py") {
         program.replace_filename("wind_input_voice_bridge");
     }
-    std::string path = program.is_absolute() && access(program.c_str(), X_OK) == 0 ? program.string() : "";
-    if (previous != *config_.voiceMode || previousHold != *config_.nativeHold
-        || previousFile != *config_.sessionFile || path != voiceHelper_) {
-        cancelVoice();
-        voiceHelper_ = std::move(path);
+    return program.is_absolute() && access(program.c_str(), X_OK) == 0 ? program.string() : "";
+}
+
+} // namespace
+
+void WindEngine::reloadConfig()
+{
+    // 仅在连接旧服务时使用。新版配置由清风服务迁移，插件不再写这份文件。
+    fcitx::RawConfig raw;
+    fcitx::readAsIni(raw, "conf/windinput.conf");
+    std::optional<VoiceMode> legacy;
+    if (auto mode = raw.get("VoiceMode")) {
+        if (mode->value() == "原生模式" || mode->value() == "社区豆包桥接") {
+            legacy = VoiceMode::Community;
+        } else if (mode->value() == "清风原生模式") {
+            legacy = VoiceMode::Native;
+        } else if (mode->value() == "桥接模式") {
+            legacy = VoiceMode::Bridge;
+        }
+    } else if (auto native = raw.get("NativeVoice")) {
+        legacy = native->value() == "True" ? VoiceMode::Community : VoiceMode::Bridge;
     }
+    const auto hold = raw.get("NativeHold");
+    const bool alt = hold && hold->value() == "True";
+    const auto file = raw.get("VoiceSessionFile");
+    const std::string session = file ? file->value() : "";
+    auto bridge = voiceProgram(false);
+    auto community = voiceProgram(true);
+    if (bridge != voiceHelper_ || community != communityHelper_
+        || (!mode_.voice().managed && (legacy != legacyVoiceMode_ || alt != legacyCommunityAlt_
+                                          || session != legacySessionFile_))) {
+        cancelVoice();
+    }
+    legacyVoiceMode_ = legacy;
+    legacySessionFile_ = session;
+    legacyCommunityAlt_ = alt;
+    voiceHelper_ = std::move(bridge);
+    communityHelper_ = std::move(community);
     // 仅在加载配置时检查。旧版同名包装脚本可能忽略参数，后台执行会误启动听写。
     char magic[4];
     std::error_code ec;
-    voiceBridgeBinary_ = !external && program.filename() == "wind_input_voice_bridge"
+    voiceBridgeBinary_ = std::filesystem::path(voiceHelper_).filename() == "wind_input_voice_bridge"
         && std::filesystem::is_regular_file(voiceHelper_, ec)
         && std::ifstream(voiceHelper_, std::ios::binary).read(magic, sizeof(magic))
         && std::string_view(magic, sizeof(magic)) == "\177ELF";
@@ -96,7 +94,7 @@ void WindEngine::reloadConfig()
 
 void WindEngine::refreshVoiceStandby()
 {
-    auto path = voiceBridgeBinary_ && mode_.voiceShortcut() && !useNativeService()
+    auto path = voiceBridgeBinary_ && mode_.voice().shortcut && voiceMode() == VoiceMode::Bridge
         ? voiceHelper_ : std::string{};
     if (path == standbyPath_) {
         return;
@@ -137,16 +135,23 @@ void WindEngine::watchVoiceStandby()
         });
 }
 
-bool WindEngine::useNativeService() const
+VoiceMode WindEngine::voiceMode() const
 {
-    return *config_.voiceMode == VoiceBackend::Native
-        || (*config_.voiceMode == VoiceBackend::Follow && mode_.nativeVoice());
+    return mode_.voice().managed ? mode_.voice().mode : legacyVoiceMode_.value_or(mode_.voice().mode);
+}
+
+bool WindEngine::voiceAvailable() const
+{
+    const auto mode = voiceMode();
+    return mode == VoiceMode::Native
+        || !(mode == VoiceMode::Community ? communityHelper_ : voiceHelper_).empty();
 }
 
 bool WindEngine::voiceHoldEnabled() const
 {
-    return mode_.voiceShortcut()
-        || (*config_.voiceMode == VoiceBackend::External && *config_.nativeHold);
+    const auto& voice = mode_.voice();
+    return voice.shortcut || (voiceMode() == VoiceMode::Community
+        && (voice.managed ? voice.communityAlt : legacyCommunityAlt_));
 }
 
 void WindEngine::voiceStatus(const char* message)
@@ -221,25 +226,21 @@ void WindEngine::finishVoice(std::string text)
 
 bool WindEngine::startVoice(fcitx::InputContext* ic)
 {
-    const bool native = useNativeService();
-    const auto mode = native ? VoiceMode::Native
-        : *config_.voiceMode == VoiceBackend::External ? VoiceMode::Community : VoiceMode::Bridge;
-    if (!native && voiceHelper_.empty()) {
+    const auto mode = voiceMode();
+    if (!voiceAvailable()) {
         return false;
     }
     voiceIC_ = ic->watch();
-    const char* session = native ? std::getenv("WIND_VOICE_SESSION") : nullptr;
-    const auto file = native ? *config_.sessionFile : std::string{};
-    if (native && file.empty() && (!session || !*session)) {
-        voiceError("原生听写缺少设备会话，请在 Fcitx5 中指定会话文件");
-        return true;
-    }
+    // 新服务自行读取清风配置，避免旧的本地路径覆盖用户新选择。
+    const auto file = mode == VoiceMode::Native && !mode_.voice().managed ? legacySessionFile_ : std::string{};
+    const auto helper = mode == VoiceMode::Native ? servicePath()
+        : mode == VoiceMode::Community ? communityHelper_ : voiceHelper_;
     voicePosition_ = position(ic);
     voiceRequest_ = VoiceRequest::Listen;
     standbyTimer_.reset();
     auto* standby = standbyPath_.empty() ? nullptr : &voiceStandby_;
     try {
-        voiceWorker_ = std::thread([this, mode, file, standby, helper = native ? servicePath() : voiceHelper_]() {
+        voiceWorker_ = std::thread([this, mode, file, standby, helper]() {
             VoiceTimeouts timeouts;
             if (mode == VoiceMode::Native) {
                 timeouts.finishing = std::chrono::seconds(40);
@@ -343,7 +344,7 @@ bool WindEngine::voiceKey(fcitx::KeyEvent& event, int code)
     }
     const auto vk = keysymToVK(uint32_t(key.sym()));
     const auto mods = statesToModifiers(uint32_t(key.states()));
-    const bool trigger = vk != 0 && mode_.voiceShortcut() == ((mods << 16) | vk);
+    const bool trigger = vk != 0 && mode_.voice().shortcut == ((mods << 16) | vk);
     if (voiceRequest_ != VoiceRequest::Cancel) {
         if (trigger) {
             // 以主线程收到就绪通知为界，避免启动期间按键撞上工作线程的 ready。

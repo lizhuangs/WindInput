@@ -36,10 +36,16 @@ impl Session {
 
     /// 打开麦克风前检查会话。仅在显式启用免登录签发且文件不存在时请求 guest。
     pub fn for_capture() -> Result<Self, &'static str> {
+        let path = PathBuf::from(std::env::var_os("WIND_VOICE_SESSION").ok_or(MISSING)?);
+        Self::for_capture_at(&path)
+    }
+
+    /// 使用指定的会话文件，保留与环境变量入口相同的授权和续期行为。
+    pub fn for_capture_at(path: &Path) -> Result<Self, &'static str> {
         if std::env::var_os(PROVIDER).is_none() {
-            return Self::load();
+            return Self::from_path(path);
         }
-        managed(if std::env::var(AUTO_GUEST).as_deref() == Ok("1") {
+        managed_at(path, if std::env::var(AUTO_GUEST).as_deref() == Ok("1") {
             Action::GuestCapture
         } else {
             Action::Capture
@@ -49,8 +55,12 @@ impl Session {
 
 fn managed(action: Action) -> Result<Session, &'static str> {
     let path = PathBuf::from(std::env::var_os("WIND_VOICE_SESSION").ok_or(MISSING)?);
+    managed_at(&path, action)
+}
+
+fn managed_at(path: &Path, action: Action) -> Result<Session, &'static str> {
     manage(
-        &path,
+        path,
         action,
         |operation| {
             let executable = PathBuf::from(std::env::var_os(PROVIDER).ok_or(UNAVAILABLE)?);

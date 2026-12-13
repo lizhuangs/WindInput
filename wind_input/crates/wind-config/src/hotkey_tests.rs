@@ -18,6 +18,8 @@ fn voice_input_only_claims_an_enabled_free_shortcut() {
         cfg.keys.voice_mode = mode.into();
         assert_eq!(binding(&cfg), None);
     }
+    cfg.keys.voice_mode = "community".into();
+    assert_eq!(binding(&cfg).is_some(), cfg!(target_os = "linux"));
     cfg.keys.voice_mode = "native".into();
     assert_eq!(
         binding(&cfg),
