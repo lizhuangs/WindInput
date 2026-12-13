@@ -5,7 +5,7 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     # 邻仓：设置程序与它依赖的 GUI 基础库。两者都不是 flake，按源码树取。
     wind-setting = {
-      url = "github:huanfeng/wind-setting";
+      url = "github:lizhuangs/wind-setting";
       flake = false;
     };
     wind-ui-rust = {

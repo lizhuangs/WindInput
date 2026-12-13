@@ -118,7 +118,7 @@ jobs:
       - name: 检出 wind-setting
         uses: actions/checkout@v7
         with:
-          repository: huanfeng/wind-setting
+          repository: lizhuangs/wind-setting
           path: wind-setting
           ref: ${{ inputs.setting_ref }}
 

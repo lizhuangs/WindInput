@@ -26,15 +26,15 @@
     "wind-setting": {
       "flake": false,
       "locked": {
-        "lastModified": 1794669694,
-        "narHash": "sha256-MUnarmxLMiL8nwF+Gh6Qp2jwnWv/vl7s/K9Q0FPJrqI=",
-        "owner": "huanfeng",
+        "lastModified": 1797184296,
+        "narHash": "sha256-zwSuDYgykKwsf0vMVp05lqkEeLJnJMSTBmI/c6aUCMY=",
+        "owner": "lizhuangs",
         "repo": "wind-setting",
-        "rev": "9bca68ce55839b570c9a3c3b521e20c581f7a262",
+        "rev": "49e7a36e1e74b2fd69749f0218b48eb4df0736a9",
         "type": "github"
       },
       "original": {
-        "owner": "huanfeng",
+        "owner": "lizhuangs",
         "repo": "wind-setting",
         "type": "github"
       }
