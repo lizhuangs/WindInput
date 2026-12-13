@@ -2,6 +2,17 @@ use super::*;
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+// 与真实会话目录保持相同的权限，不依赖开发机的 umask。
+fn session_directory() -> tempfile::TempDir {
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    builder.tempdir().unwrap()
+}
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -29,7 +40,7 @@ fn seed(path: &Path, expiry: u64) {
 // 默认不自动申请，预检通过前不能留下可用文件或续期凭据。
 #[test]
 fn request_verifies_before_publishing() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = session_directory();
     let path = dir.path().join("session.json");
     for action in [Action::Renew, Action::Capture] {
         assert!(manage(&path, action, |_| unreachable!(), |_| unreachable!()).is_err());
@@ -62,7 +73,7 @@ fn request_verifies_before_publishing() {
 // 显式启用免登录申请后，首次先验证、再落盘，重用时不重复签发。
 #[test]
 fn guest_capture_enrolls_once_before_opening_microphone() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = session_directory();
     let path = dir.path().join("session.json");
     let issue = |operation: &str| {
         assert_eq!(operation, "guest");
@@ -98,7 +109,7 @@ fn guest_capture_enrolls_once_before_opening_microphone() {
 // 免登录不能用重新登记覆盖损坏的会话，也不能覆盖预检期间写入的会话。
 #[test]
 fn guest_capture_preserves_existing_files_and_respects_lock() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = session_directory();
     let path = dir.path().join("session.json");
     let action = Action::GuestCapture;
     let guard = lock(&path).unwrap();
@@ -121,7 +132,7 @@ fn guest_capture_preserves_existing_files_and_respects_lock() {
 // 录音前只在剩余时间不足时续期，手动续期可提前轮换。
 #[test]
 fn managed_rotation_respects_lifetime_and_explicit_action() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = session_directory();
     let path = dir.path().join("session.json");
     for expiry in [1, now() + 30, now() + MARGIN] {
         seed(&path, expiry);
@@ -158,7 +169,7 @@ fn managed_rotation_respects_lifetime_and_explicit_action() {
 // 身份变化、过期、响应损坏和服务端拒绝均不得损坏已有授权。
 #[test]
 fn invalid_or_rejected_rotations_preserve_old_file() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = session_directory();
     let path = dir.path().join("session.json");
     let expiry = now() + 600;
     seed(&path, expiry);
@@ -209,7 +220,7 @@ fn invalid_or_rejected_rotations_preserve_old_file() {
 // 多个听写子进程共用一个文件时，只允许一个发起续期。
 #[test]
 fn concurrent_renewal_does_not_invoke_the_provider_twice() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = session_directory();
     let path = dir.path().join("session.json");
     seed(&path, 1);
     let _guard = lock(&path).unwrap();
