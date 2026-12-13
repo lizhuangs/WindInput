@@ -84,14 +84,26 @@ fn standby_requires_start() {
         assert!(process::start(200).unwrap());
         return;
     }
-    for bytes in [b"".as_slice(), b"stop\n", b"start", b"start\nstop\n", b"start\n"] {
+    for bytes in [
+        b"".as_slice(),
+        b"stop\n",
+        b"start",
+        b"start\nstop\n",
+        b"start\n",
+    ] {
         let mut cmd = process::quiet(env::current_exe().unwrap());
         cmd.args(["--exact", "linux::tests::standby_requires_start"])
             .env("WIND_STANDBY_TEST", "1")
             .stdin(Stdio::piped());
         let mut child = process::Process::spawn(&mut cmd).unwrap();
         child.0.stdin.take().unwrap().write_all(bytes).unwrap();
-        assert_eq!(child.wait(Instant::now() + Duration::from_secs(2)).unwrap().success(), bytes == b"start\n");
+        assert_eq!(
+            child
+                .wait(Instant::now() + Duration::from_secs(2))
+                .unwrap()
+                .success(),
+            bytes == b"start\n"
+        );
     }
 }
 
@@ -102,7 +114,13 @@ fn private_desktop() {
     if let Some(root) = env::var_os("WIND_BRIDGE_FIXTURE") {
         let dir = PathBuf::from(root);
         let desktop = display::Desktop::start().unwrap();
-        let result = capture::run(&dir, &dir, &dir.join("wine"), desktop, env::var("ACTION").unwrap() == "reuse");
+        let result = capture::run(
+            &dir,
+            &dir,
+            &dir.join("wine"),
+            desktop,
+            env::var("ACTION").unwrap() == "reuse",
+        );
         assert_eq!(result.is_ok(), env::var("ACTION").unwrap() == "stop");
         return;
     }
@@ -178,16 +196,23 @@ echo '[{"properties":{"application.name":"ImeService.exe"},"corked":false}]'"#,
             for round in 1..=3 {
                 loop {
                     let line = child.read(until, 256, true, false).unwrap();
-                    if line == b"armed\n" { break; }
+                    if line == b"armed\n" {
+                        break;
+                    }
                     assert!(round == 1 && !line.is_empty() && line != b"ready\n");
                 }
-                if round == 3 {break;}
+                if round == 3 {
+                    break;
+                }
                 File::create(root.join("start")).unwrap();
                 input.write_all(b"start\n").unwrap();
                 assert_eq!(child.read(until, 256, true, false).unwrap(), b"ready\n");
                 input.write_all(b"stop\n").unwrap();
                 File::create(root.join("send")).unwrap();
-                assert_eq!(child.read(until, 256, true, false).unwrap(), format!("final offline{round}\n").as_bytes());
+                assert_eq!(
+                    child.read(until, 256, true, false).unwrap(),
+                    format!("final offline{round}\n").as_bytes()
+                );
             }
             input.write_all(b"cancel\n").unwrap();
             let tail = child.read(until, 4096, false, false).unwrap();
