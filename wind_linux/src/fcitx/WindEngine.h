@@ -176,6 +176,7 @@ private:
     bool useNativeService() const;
     bool voiceHoldEnabled() const;
     void cancelVoice();
+    void setVoicePreview(const std::string& text);
     void voiceStatus(const char* message);
     void voiceError(const char* message);
     bool voiceTargetValid();
@@ -211,6 +212,7 @@ private:
     bool altVoiceActive_ = false;
     int voiceHeld_ = 0;
     bool voiceReady_ = false;
+    bool voicePreviewVisible_ = false;
     std::thread voiceWorker_;
     std::atomic<VoiceRequest> voiceRequest_{VoiceRequest::Cancel};
     fcitx::TrackableObjectReference<fcitx::InputContext> voiceIC_;

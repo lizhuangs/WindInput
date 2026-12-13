@@ -66,6 +66,8 @@ fn session(
     let mut ws = connect(account)?;
     let id = Uuid::new_v4().to_string();
     let mut transcript = Transcript::default();
+    let preview = std::env::var("WIND_VOICE_PREVIEW").as_deref() == Ok("1");
+    let mut displayed = String::new();
     let mut index = 0;
     let mut finished = false;
     let mut streaming = false;
@@ -117,7 +119,15 @@ fn session(
                 ensure!(finished && !transcript.text.is_empty());
                 return Ok(Some(transcript.text));
             }
-            _ => transcript.update(&reply.data)?,
+            _ => {
+                transcript.update(&reply.data)?;
+                if preview && !finished && displayed != transcript.preview {
+                    let mut out = std::io::stdout().lock();
+                    writeln!(out, "partial {}", transcript.preview)?;
+                    out.flush()?;
+                    displayed.clone_from(&transcript.preview);
+                }
+            }
         }
     }
     bail!("Recognition timed out")

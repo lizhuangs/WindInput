@@ -79,9 +79,53 @@ impl Request {
 }
 
 #[derive(Default)]
+struct Segment {
+    prefix: String,
+    draft: String,
+    start: Option<f64>,
+    end: Option<f64>,
+    confirmed: bool,
+    reviewed: bool,
+}
+
+fn append(output: &mut String, text: &str) {
+    if output.ends_with(|c: char| c.is_ascii_alphanumeric())
+        && text.starts_with(|c: char| c.is_ascii_alphanumeric())
+    {
+        output.push(' ');
+    }
+    output.push_str(text);
+}
+
+impl Segment {
+    fn update(&mut self, part: &Value, text: &str, confirmed: bool, reviewed: bool) {
+        if (self.reviewed && !reviewed) || (self.confirmed && !confirmed) {
+            return;
+        }
+        let start = part["start_time"].as_f64();
+        // 长句切窗会复用段号，前窗只有临时稿。起点须移到旧窗口末尾附近，
+        // 容忍边界回调一秒；同一窗口的改字、缩句仍直接替换。
+        if let (Some(first), Some(last), Some(next)) = (self.start, self.end, start)
+            && next > first + 1.0
+            && next >= last - 1.0
+            && !text.starts_with(&self.draft)
+        {
+            append(&mut self.prefix, &self.draft);
+        }
+        self.start = start;
+        self.end = part["end_time"].as_f64();
+        self.draft = text.to_owned();
+        self.confirmed = confirmed;
+        self.reviewed = reviewed;
+    }
+}
+
+#[derive(Default)]
 pub struct Transcript {
     pub received: bool,
     pub text: String,
+    pub preview: String,
+    segments: std::collections::BTreeMap<u64, Segment>,
 }
 
 impl Transcript {
@@ -101,25 +145,40 @@ impl Transcript {
             else {
                 continue;
             };
-            self.received = true;
-            if part["extra"]["nonstream_result"] != true
-                && !(part["is_interim"] == false && part["is_vad_finished"] == true)
-            {
-                continue;
-            }
             ensure!(!text.chars().any(char::is_control));
-            if text.starts_with(&self.text) {
-                self.text = text.to_owned();
-            } else if !self.text.ends_with(text) {
-                if self.text.ends_with(|c: char| c.is_ascii_alphanumeric())
-                    && text.starts_with(|c: char| c.is_ascii_alphanumeric())
-                {
-                    self.text.push(' ');
+            self.received = true;
+            let reviewed = part["extra"]["nonstream_result"] == true;
+            let confirmed =
+                reviewed || (part["is_interim"] == false && part["is_vad_finished"] == true);
+            if let Some(index) = part["index"].as_u64() {
+                self.segments
+                    .entry(index)
+                    .or_default()
+                    .update(part, text, confirmed, reviewed);
+            } else if confirmed {
+                // 无段号的旧格式兼容累计整句与增量确认。
+                if text.starts_with(&self.text) {
+                    self.text = text.to_owned();
+                } else if !self.text.ends_with(text) {
+                    append(&mut self.text, text);
                 }
-                self.text.push_str(text);
             }
-            ensure!(self.text.len() <= 65536);
         }
+        if self.segments.is_empty() {
+            self.preview.clone_from(&self.text);
+        } else {
+            self.preview.clear();
+            for segment in self.segments.values() {
+                append(&mut self.preview, &segment.prefix);
+                append(&mut self.preview, &segment.draft);
+            }
+            if self.segments.values().all(|s| s.confirmed) {
+                self.text.clone_from(&self.preview);
+            } else {
+                self.text.clear();
+            }
+        }
+        ensure!(self.preview.len() <= 65536);
         Ok(())
     }
 }

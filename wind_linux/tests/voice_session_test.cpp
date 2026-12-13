@@ -5,12 +5,43 @@
 #include <cstdlib>
 #include <iostream>
 #include <unistd.h>
+#include <vector>
 
 using namespace windlinux;
 using namespace std::chrono_literals;
 
 static int mock(const std::string& mode)
 {
+    const auto* preview = std::getenv("WIND_VOICE_PREVIEW");
+    if (mode == "preview") {
+        if (!preview || std::string(preview) != "1") {
+            return 3;
+        }
+        // 多帧合并、中文跨读分片，松键后仍可能收到排队中的快照。
+        std::cout << "ready\npartial 清\npartial 清\xe9" << std::flush;
+        usleep(10000);
+        std::cout << "\xa3\x8e\n" << std::flush;
+        std::string input;
+        if (!std::getline(std::cin, input) || input != "stop") {
+            return 2;
+        }
+        std::cout << "partial 清风草稿\nfinal 清风🌿";
+        return 0;
+    }
+    if (mode == "oversize" || mode == "invalid" || mode == "premature") {
+        std::cout << "ready\npartial ";
+        if (mode == "oversize") {
+            std::cout << std::string(65537, 'x') << "\n";
+        } else if (mode == "invalid") {
+            std::cout << "a\tb\n";
+        } else {
+            std::cout << "草稿\nfinal 提前上屏";
+        }
+        return 0;
+    }
+    if (preview) {
+        return 3;
+    }
     if (mode == "silent") {
         sleep(2);
         return 0;
@@ -68,6 +99,33 @@ int main(int argc, char** argv)
         CHECK(calls <= 1);
         return result;
     };
+
+    testharness::g_case = "只有社区听写接受可替换快照，取消或协议错误不得提交";
+    setenv("WIND_VOICE_PREVIEW", "inherited", 1);
+    std::vector<std::string> previews;
+    auto stream = [&](const char* mode, VoiceRequest action) {
+        setenv("WIND_VOICE_TEST_CHILD", mode, 1);
+        previews.clear();
+        request = VoiceRequest::Listen;
+        bool ready = false;
+        return runVoice("/proc/self/exe", request, [&] { ready = true; },
+                        {300ms, 500ms, 200ms}, VoiceMode::Community, {}, [&](std::string text) {
+                            CHECK(ready);
+                            previews.push_back(text);
+                            if (previews.size() == 2) {
+                                request = action;
+                            }
+                        });
+    };
+    CHECK(stream("preview", VoiceRequest::Stop) == "清风🌿");
+    CHECK(previews == std::vector<std::string>({"清", "清风"}));
+    CHECK(stream("preview", VoiceRequest::Cancel).empty());
+    for (auto mode : {"oversize", "invalid", "premature"}) {
+        CHECK(stream(mode, VoiceRequest::Listen).empty());
+        CHECK(previews.size() == (std::string(mode) == "premature" ? 1u : 0u));
+    }
+    CHECK(run("premature").empty());
+    CHECK(std::string(std::getenv("WIND_VOICE_PREVIEW")) == "inherited");
 
     testharness::g_case = "仅接收停止后同一进程成功返回的单条文本";
     CHECK(run("ok") == "清风🌿");

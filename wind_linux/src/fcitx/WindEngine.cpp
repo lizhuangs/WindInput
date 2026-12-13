@@ -274,6 +274,21 @@ bool isSwitchEvent(const fcitx::InputContextEvent& event)
 
 } // namespace
 
+void WindEngine::setVoicePreview(const std::string& text)
+{
+    auto* ic = voiceIC_.get();
+    if (!ic || !ic->capabilityFlags().test(fcitx::CapabilityFlag::Preedit)) {
+        voicePreviewVisible_ = false;
+        return;
+    }
+    if (text.empty() && !voicePreviewVisible_) {
+        return;
+    }
+    // 与普通组合共用 DontCommit，失焦时不能让客户端把未确认的听写草稿上屏。
+    voicePreviewVisible_ = !text.empty();
+    ICSink(ic).setPreedit(text, text.size());
+}
+
 WindEngine::WindEngine(fcitx::Instance* instance) : instance_(instance)
 {
     dispatcher_.attach(&instance_->eventLoop());
@@ -460,7 +475,8 @@ WindEngine::WindEngine(fcitx::Instance* instance) : instance_(instance)
         [this](fcitx::Event& e) {
             auto& ce = static_cast<fcitx::CapabilityChangedEvent&>(e);
             if (voiceIC_.get() == ce.inputContext()
-                && ce.newFlags().testAny(fcitx::CapabilityFlag::PasswordOrSensitive)) {
+                && (ce.newFlags().testAny(fcitx::CapabilityFlag::PasswordOrSensitive)
+                    || (voicePreviewVisible_ && !ce.newFlags().test(fcitx::CapabilityFlag::Preedit)))) {
                 cancelVoice();
             }
             if (ce.inputContext() == focusedIC()

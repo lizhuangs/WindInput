@@ -1,4 +1,4 @@
-// 听写期间只在主线程持有输入框和面板。工作线程只收发当前宿主的控制信号与最终文本。
+// 听写期间只在主线程持有输入框和面板，工作线程通过 dispatcher 交付预览和最终文本。
 #include "WindEngine.h"
 #include "KeyMap.h"
 
@@ -110,6 +110,7 @@ void WindEngine::voiceError(const char* message)
     altVoiceActive_ = false;
     voiceRequest_ = VoiceRequest::Cancel;
     voiceReady_ = false;
+    setVoicePreview({});
     voiceStatus(message);
     voiceErrorTimer_ = instance_->eventLoop().addTimeEvent(
         CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + 4000000, 0,
@@ -131,6 +132,7 @@ void WindEngine::cancelVoice()
     }
     if (voiceRequest_.exchange(VoiceRequest::Cancel) != VoiceRequest::Cancel || voiceIC_.get()) {
         voiceReady_ = false;
+        setVoicePreview({});
         voiceStatus("");
         voiceIC_.unwatch();
         voicePosition_.reset();
@@ -164,6 +166,8 @@ void WindEngine::finishVoice(std::string text)
 bool WindEngine::startVoice(fcitx::InputContext* ic)
 {
     const bool native = useNativeService();
+    const auto mode = native ? VoiceMode::Native
+        : *config_.voiceMode == VoiceBackend::External ? VoiceMode::Community : VoiceMode::Bridge;
     if (!native && voiceHelper_.empty()) {
         return false;
     }
@@ -177,12 +181,12 @@ bool WindEngine::startVoice(fcitx::InputContext* ic)
     voicePosition_ = position(ic);
     voiceRequest_ = VoiceRequest::Listen;
     try {
-        voiceWorker_ = std::thread([this, native, file, helper = voiceHelper_]() {
+        voiceWorker_ = std::thread([this, mode, file, helper = native ? servicePath() : voiceHelper_]() {
             VoiceTimeouts timeouts;
-            if (native) {
+            if (mode == VoiceMode::Native) {
                 timeouts.finishing = std::chrono::seconds(40);
             }
-            auto text = runVoice(native ? servicePath() : helper, voiceRequest_, [this]() {
+            auto text = runVoice(helper, voiceRequest_, [this]() {
                 dispatcher_.schedule([this]() {
                     if (!voiceTargetValid()) {
                         cancelVoice();
@@ -192,7 +196,18 @@ bool WindEngine::startVoice(fcitx::InputContext* ic)
                                                     : "正在听写，再按快捷键结束，Esc 取消");
                     }
                 });
-            }, timeouts, native ? VoiceMode::Native : VoiceMode::Bridge, file);
+            }, timeouts, mode, file, [this](std::string preview) {
+                dispatcher_.schedule([this, preview = std::move(preview)] {
+                    if (voiceRequest_ != VoiceRequest::Listen) {
+                        return;
+                    }
+                    if (!voiceTargetValid() || !fcitx::utf8::validate(preview)) {
+                        cancelVoice();
+                        return;
+                    }
+                    setVoicePreview(preview);
+                });
+            });
             dispatcher_.schedule([this, text = std::move(text)]() mutable {
                 finishVoice(std::move(text));
             });

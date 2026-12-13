@@ -23,7 +23,9 @@ Fcitx5 的「单独启用社区豆包桥接右 Alt 听写」默认关闭。仅�
 
 独立宿主来自 `wind_input/apps/voice`，替代旧的 Python 脚本，使用 `parec` 采音，无需 Wine。默认使用系统输入设备，支持 `DOUBAO_AUDIO_SOURCE` 指定 PulseAudio 源。它通过[社区协议](../../docs/design/doubao-linux-asr.md)联网处理设备注册和语音识别。录音期间会上传音频，取消无法撤回已发送的数据。
 
-打包时可通过 CMake 变量 `WIND_NATIVE_VOICE_HELPER` 指定兼容宿主的安装绝对路径。运行时环境变量 `WIND_INPUT_NATIVE_VOICE` 优先。外部宿主无参数启动，通过标准输入接收停止或取消指令，通过标准输出返回最终文字。
+支持 Fcitx5 内嵌预编辑的输入框会边说边显示草稿。识别服务可能修改前面的字词和标点。松开右 Alt 后，清风用最终结果替换草稿并上屏一次。按 Esc 或切换输入框会清除草稿。不支持预编辑的应用只显示最终结果。单次录音上限为 60 秒，请在到时前松键。社区模式尚未接入豆包的「智能整理」。
+
+打包时可通过 CMake 变量 `WIND_NATIVE_VOICE_HELPER` 指定兼容宿主的安装绝对路径。运行时环境变量 `WIND_INPUT_NATIVE_VOICE` 优先。外部宿主无参数启动，通过标准输入接收停止或取消指令。新版插件为社区宿主设置 `WIND_VOICE_PREVIEW=1`，允许它按[听写协议](../../docs/design/doubao-linux-asr.md#清风的社区豆包桥接)输出预览。只返回最终文字的旧宿主仍可用。
 
 ## Wine 桥接环境
 

@@ -34,7 +34,7 @@ public:
 
     bool launch(const std::string& path, VoiceMode mode, const std::string& sessionFile)
     {
-        // 仅修改本次原生子进程的环境，避免影响桌面进程和其他听写后端。
+        // 预览协议只向本次社区子进程声明，不能被桌面环境误开启。
         std::vector<char*> env;
         std::string entry;
         if (mode == VoiceMode::Native && !sessionFile.empty()) {
@@ -42,14 +42,22 @@ public:
                 return false;
             }
             entry = "WIND_VOICE_SESSION=" + sessionFile;
-            for (auto item = environ; *item; ++item) {
-                if (std::string_view(*item).find("WIND_VOICE_SESSION=") != 0) {
-                    env.push_back(*item);
-                }
-            }
-            env.push_back(entry.data());
-            env.push_back(nullptr);
         }
+        for (auto item = environ; *item; ++item) {
+            const std::string_view key(*item);
+            if (key.find("WIND_VOICE_PREVIEW=") != 0
+                && (entry.empty() || key.find("WIND_VOICE_SESSION=") != 0)) {
+                env.push_back(*item);
+            }
+        }
+        char preview[] = "WIND_VOICE_PREVIEW=1";
+        if (mode == VoiceMode::Community) {
+            env.push_back(preview);
+        }
+        if (!entry.empty()) {
+            env.push_back(entry.data());
+        }
+        env.push_back(nullptr);
         int pair[2];
         if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) < 0) {
             return false;
@@ -86,7 +94,7 @@ public:
             && posix_spawn_file_actions_addclosefrom_np(&actions, STDERR_FILENO + 1) == 0
 #endif
 #endif
-            && posix_spawn(&id, path.c_str(), &actions, &attr, args, env.empty() ? environ : env.data()) == 0;
+            && posix_spawn(&id, path.c_str(), &actions, &attr, args, env.data()) == 0;
         posix_spawnattr_destroy(&attr);
         posix_spawn_file_actions_destroy(&actions);
         close(child);
@@ -119,7 +127,8 @@ private:
 } // namespace
 
 std::string runVoice(const std::string& helper, const std::atomic<VoiceRequest>& request,
-                     const std::function<void()>& ready, VoiceTimeouts timeouts, VoiceMode mode, const std::string& sessionFile)
+                     const std::function<void()>& ready, VoiceTimeouts timeouts, VoiceMode mode,
+                     const std::string& sessionFile, const std::function<void(std::string)>& preview)
 {
     Helper child;
     if (helper.empty() || helper.front() != '/' || helper.find('\0') != std::string::npos
@@ -130,6 +139,39 @@ std::string runVoice(const std::string& helper, const std::atomic<VoiceRequest>&
     State state = State::Starting;
     auto deadline = Clock::now() + timeouts.startup;
     std::string reply;
+    // ready 和 partial 以换行分帧，final 只允许在停止后出现且必须以 EOF 结束。
+    auto consume = [&](unsigned char c) {
+        if (c == '\n') {
+            if (state == State::Starting && reply == "ready") {
+                state = State::Listening;
+                deadline = Clock::now() + timeouts.recording;
+                ready();
+            } else if (state != State::Starting && mode == VoiceMode::Community
+                       && reply.compare(0, 8, "partial ") == 0) {
+                if (preview && request.load() == VoiceRequest::Listen) {
+                    preview(reply.substr(8));
+                }
+            } else {
+                return false;
+            }
+            reply.clear();
+            return true;
+        }
+        // 终端等宿主可能把控制字符当作命令，第三方听写程序也必须遵守此限制。
+        if (c < 32 || c == 127) {
+            return false;
+        }
+        reply.push_back(char(c));
+        const auto matches = [&](std::string_view prefix) {
+            return reply.size() <= maxBytes + prefix.size()
+                && reply.compare(0, prefix.size(), prefix.substr(0, reply.size())) == 0;
+        };
+        if (state == State::Starting) {
+            return reply.size() <= 5 && matches("ready");
+        }
+        return (mode == VoiceMode::Community && matches("partial "))
+            || (state == State::Finishing && matches("final "));
+    };
     while (Clock::now() < deadline) {
         auto action = request.load();
         if (action == VoiceRequest::Cancel || (state == State::Starting && action == VoiceRequest::Stop)) {
@@ -160,24 +202,7 @@ std::string runVoice(const std::string& helper, const std::atomic<VoiceRequest>&
             && request.load() == VoiceRequest::Stop) {
             return reply.substr(6);
         }
-        if (len <= 0 || reply.size() + size_t(len) > maxBytes + 6 || state == State::Listening) {
-            break;
-        }
-        reply.append(bytes, size_t(len));
-        if (state == State::Starting) {
-            if (std::string_view("ready\n").substr(0, reply.size()) != reply) {
-                break;
-            }
-            if (reply == "ready\n") {
-                reply.clear();
-                state = State::Listening;
-                deadline = Clock::now() + timeouts.recording;
-                ready();
-            }
-        } else if (std::any_of(bytes, bytes + len, [](unsigned char c) {
-                       return c < 32 || c == 127;
-                   })) {
-            // 终端等宿主可能把控制字符当作命令，第三方听写程序也必须遵守此限制。
+        if (len <= 0 || !std::all_of(bytes, bytes + len, consume)) {
             break;
         }
     }
