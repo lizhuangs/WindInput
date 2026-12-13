@@ -14,9 +14,15 @@ use uuid::Uuid;
 const ENDPOINT: &str = "wss://frontier-audio-ime-ws.doubao.com/ocean/api/v1/ws";
 const FRAME_BYTES: usize = 640;
 const MAX_RESPONSE: usize = 1024 * 1024;
+const MAX_SESSION: usize = 16 * 1024;
 const INVALID: &str = "Invalid speech response";
 const NETWORK: &str = "Speech connection failed or timed out";
-const SESSION: &str = "Invalid or missing voice session";
+const SESSION: &str = "Invalid voice session";
+const MISSING: &str = "Set WIND_VOICE_SESSION to an absolute path to an authorized session file";
+/// 会话过期时等待授权方更新本地文件，不自动重试录音。
+pub const EXPIRED: &str = "Voice session expired";
+/// 服务端拒绝或取消会话，错误正文可能包含个人信息。
+pub const REJECTED: &str = "Speech session rejected";
 const CODEC: &str = "Audio encoding failed";
 
 /// 只使用用户显式指定的会话。会话内容不得进入日志、命令行或同步配置。
@@ -24,27 +30,42 @@ pub struct Session {
     aid: String,
     device: String,
     token: String,
+    expires_at: Option<u64>,
 }
 
 impl Session {
     /// 在打开麦克风前检查本地会话格式，授权是否有效由服务端确认。
     pub fn load() -> Result<Self, &'static str> {
-        let path = std::env::var_os("WIND_VOICE_SESSION").ok_or(SESSION)?;
-        let path = std::path::Path::new(&path);
+        let path = std::env::var_os("WIND_VOICE_SESSION").ok_or(MISSING)?;
+        Self::from_path(std::path::Path::new(&path))
+    }
+
+    fn from_path(path: &std::path::Path) -> Result<Self, &'static str> {
         if !path.is_absolute() || !path.is_file() {
+            return Err(MISSING);
+        }
+        let file = std::fs::File::open(path).map_err(|_| "Cannot read voice session file")?;
+        let metadata = file.metadata().map_err(|_| SESSION)?;
+        if !metadata.is_file() || metadata.len() > MAX_SESSION as u64 {
             return Err(SESSION);
         }
+        // 设备会话不应被同机其他用户读取。
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if metadata.permissions().mode() & 0o077 != 0 {
+                return Err("Voice session file must be private");
+            }
+        }
         let mut data = Vec::new();
-        std::fs::File::open(path)
-            .map_err(|_| SESSION)?
-            .take(16385)
+        file.take(MAX_SESSION as u64 + 1)
             .read_to_end(&mut data)
             .map_err(|_| SESSION)?;
         Self::parse(&data)
     }
 
     fn parse(data: &[u8]) -> Result<Self, &'static str> {
-        if data.len() > 16384 {
+        if data.len() > MAX_SESSION {
             return Err(SESSION);
         }
         let body: Value = serde_json::from_slice(data).map_err(|_| SESSION)?;
@@ -59,14 +80,33 @@ impl Session {
         if token.is_empty() || token.len() > 4096 || !token.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(SESSION);
         }
-        Ok(Self {
+        let expires_at = body
+            .get("expires_at")
+            .map(|v| v.as_u64().ok_or(SESSION))
+            .transpose()?;
+        let session = Self {
             aid: number("aid")?,
             device: number("device_id")?,
             token: token.to_owned(),
-        })
+            expires_at,
+        };
+        session.check_expiry()?;
+        Ok(session)
+    }
+
+    fn check_expiry(&self) -> Result<(), &'static str> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| SESSION)?
+            .as_secs();
+        if self.expires_at.is_some_and(|until| until <= now) {
+            return Err(EXPIRED);
+        }
+        Ok(())
     }
 
     fn handshake(&self) -> Result<Request, &'static str> {
+        self.check_expiry()?;
         let uri = format!("{ENDPOINT}?aid={}&device_id={}", self.aid, self.device);
         let mut request = uri.into_client_request().map_err(|_| NETWORK)?;
         for (key, value) in [
@@ -86,6 +126,15 @@ impl Session {
         if pcm.is_empty() || !pcm.len().is_multiple_of(2) || pcm.len() > 32000 * 60 {
             return Err("Invalid PCM recording");
         }
+        self.request(Some(pcm))
+    }
+
+    /// 只申请任务和识别会话，收到两次明确确认后结束，全程不发送音频。
+    pub fn verify(&self) -> Result<(), &'static str> {
+        self.request(None).map(|_| ())
+    }
+
+    fn request(&self, pcm: Option<&[u8]>) -> Result<String, &'static str> {
         let request = self.handshake()?;
         let host = request.uri().host().ok_or(NETWORK)?;
         let deadline = Instant::now() + Duration::from_secs(16);
@@ -106,10 +155,22 @@ impl Session {
             Some(config),
             None,
         )
-        .map_err(|_| "Speech authentication or connection failed")?;
+        .map_err(|error| match error {
+            tungstenite::HandshakeError::Failure(error) => handshake_error(&error),
+            _ => NETWORK,
+        })?;
         let result = exchange(&mut socket, self, pcm, &Uuid::new_v4().to_string());
         let _ = socket.close(None);
         result
+    }
+}
+
+fn handshake_error(error: &tungstenite::Error) -> &'static str {
+    match error {
+        tungstenite::Error::Http(response) if matches!(response.status().as_u16(), 401 | 403) => {
+            REJECTED
+        }
+        _ => NETWORK,
     }
 }
 
@@ -182,7 +243,7 @@ fn receive<S: Read + Write>(socket: &mut WebSocket<S>, id: &str) -> Result<Reply
                     return Err(INVALID);
                 }
                 if matches!(reply.kind.as_str(), "TaskFailed" | "SessionFailed") {
-                    return Err("Speech session rejected");
+                    return Err(REJECTED);
                 }
                 return Ok(reply);
             }
@@ -218,7 +279,7 @@ fn final_text(payload: &str) -> Result<Option<String>, &'static str> {
 fn exchange<S: Read + Write>(
     socket: &mut WebSocket<S>,
     session: &Session,
-    pcm: &[u8],
+    pcm: Option<&[u8]>,
     id: &str,
 ) -> Result<String, &'static str> {
     let command = |method: &str, payload: String| Command {
@@ -253,6 +314,11 @@ fn exchange<S: Read + Write>(
             return Err(INVALID);
         }
     }
+    session.check_expiry()?;
+    let Some(pcm) = pcm else {
+        send(socket, command("FinishSession", String::new()))?;
+        return Ok(String::new());
+    };
     let mut encoder = Encoder::new(16000, Channels::Mono, Application::Audio).map_err(|_| CODEC)?;
     // 每帧 20ms。首尾必须各占一帧，最后一帧不足时补静音。
     let frames = pcm.len().div_ceil(FRAME_BYTES).max(2);

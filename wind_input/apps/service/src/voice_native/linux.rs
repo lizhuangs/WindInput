@@ -1,4 +1,4 @@
-//! Fcitx5 通过 socketpair 传递控制命令。录音程序不继承控制通道或 API Key。
+//! Fcitx5 通过 socketpair 传递控制命令。录音程序不继承控制通道或会话文件路径。
 use super::MAX_PCM;
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;

@@ -70,9 +70,14 @@ fn session(packet: *mut Packet) -> bool {
     let Some(status) = Status::new() else {
         return false;
     };
-    let Ok(session) = wind_voice_asr::Session::load() else {
-        return status.error("缺少有效的豆包设备会话，请检查 WIND_VOICE_SESSION");
+    let session = match wind_voice_asr::Session::load() {
+        Ok(session) => session,
+        Err(wind_voice_asr::EXPIRED) => return status.error("豆包设备会话已过期，请更新授权"),
+        Err(_) => return status.error("缺少有效的豆包设备会话，请检查 WIND_VOICE_SESSION"),
     };
+    if state.load(Ordering::Acquire) != BOUND || !foreground() {
+        return false;
+    }
     status.show("正在启动麦克风…");
     let Some(mic) = Microphone::start() else {
         return status.error("无法启动麦克风，请检查录音设备和权限");
@@ -124,8 +129,13 @@ fn session(packet: *mut Packet) -> bool {
         }
         status.tick();
     }
-    let Ok(Ok(result)) = request.join() else {
-        return status.error("识别失败，请检查网络和豆包设备会话");
+    let result = match request.join() {
+        Ok(Ok(result)) => result,
+        Ok(Err(wind_voice_asr::EXPIRED)) => return status.error("豆包设备会话已过期，请更新授权"),
+        Ok(Err(wind_voice_asr::REJECTED)) => {
+            return status.error("豆包拒绝了听写请求，请检查设备授权");
+        }
+        _ => return status.error("识别失败，请检查网络和豆包设备会话"),
     };
     if !foreground() || state.load(Ordering::Acquire) != STOPPING {
         return false;
