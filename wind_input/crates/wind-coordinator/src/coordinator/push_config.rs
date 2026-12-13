@@ -48,14 +48,13 @@ impl Coordinator {
         );
         // 这条也发出了热键会话位，缓存跟着对齐，见 sync_hotkey_session_cache。
         self.sync_hotkey_session_cache();
-        // 定向投递给事件源客户端。push_to_active 实为广播，会把按别的进程算的 hostRenderAvail
-        // 位污染给无关客户端。事件源无 push 连接时丢弃，绝不兜底转发。
-        if client_token != 0 {
+        // Linux 的 Fcitx5 进程共用一条推送连接，服务端分配的连接号与输入框 token 无关。
+        // Windows 必须定向投递，避免不同进程的 hostRenderAvail 互相污染。
+        if client_token != 0 && !cfg!(target_os = "linux") {
             if !self.push_server.push_to_token(client_token, &encoded) {
                 debug!("activation push: 事件源 token 无 push 连接，丢弃（防污染不广播）");
             }
         } else {
-            // 无 token 的旧路径（不应出现于当前 DLL）：保持原广播行为
             self.push_server.push_to_active(&encoded);
         }
         // tooltip 不含 per-pid 的量，广播安全，非事件源宿主也需要最新文案。内部去重。

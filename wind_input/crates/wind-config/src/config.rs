@@ -4985,6 +4985,13 @@ pub struct KeysConfig {
     pub quick_input_select: String,
     #[serde(default = "default_take_screenshot")]
     pub take_screenshot: String,
+
+    /// 允许当前输入法启动豆包听写。
+    #[serde(default)]
+    pub voice_enabled: bool,
+    /// 听写入口组合键，关闭听写时保留。
+    #[serde(default = "default_voice_input")]
+    pub voice_input: String,
     /// 软键盘面板开关热键。
     ///
     /// 默认绑定住在本字段而不是 [`Self::key_actions`]：那张表四层深合并表达不了删除，写在 L2 的
@@ -5103,6 +5110,9 @@ fn default_toggle_t2s() -> String {
 }
 fn default_take_screenshot() -> String {
     "ctrl+shift+f11".to_string()
+}
+fn default_voice_input() -> String {
+    "ctrl+shift+f8".to_string()
 }
 fn default_softkeyboard() -> String {
     "ctrl+shift+k".to_string()
@@ -5282,6 +5292,8 @@ impl Default for KeysConfig {
             delete_candidate: default_delete_candidate(),
             quick_input_select: default_quick_input_select(),
             take_screenshot: default_take_screenshot(),
+            voice_enabled: false,
+            voice_input: default_voice_input(),
             softkeyboard: default_softkeyboard(),
             global_hotkeys: Vec::new(),
             legacy_schema_hotkeys: HashMap::new(),

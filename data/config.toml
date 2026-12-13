@@ -1173,6 +1173,11 @@ toggle_t2s = "none"
 activate_ime = "ctrl+shift+["
 # 截屏的快捷键。
 take_screenshot = "ctrl+shift+f11"
+
+# 启用豆包语音输入。需要安装听写组件，识别时会向豆包发送语音。
+voice_enabled = false
+# 听写快捷键。关闭时保留组合键，设为 "none" 或空串可取消绑定。
+voice_input = "ctrl+shift+f8"
 # 软键盘面板的开关键，清空表示不绑（面板仍可从工具栏与主菜单打开）。
 # 默认绑定写在这里而不是 key_actions：key_actions 逐键深合并，本文件里的条目用户在设置页
 # 删掉后每次加载都会被合并回来；本字段是普通标量，清空即禁用。

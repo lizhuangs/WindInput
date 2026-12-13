@@ -67,6 +67,8 @@ pub(crate) fn parse_jump_out_on_right_symbol(list: &[String]) -> bool {
 pub(crate) struct ConfigBundle {
     pub(crate) config: Config,
     pub(crate) compiled_hotkeys: CompiledHotkeys,
+    #[cfg(all(windows, feature = "desktop-ui"))]
+    pub(crate) voice_helper: Option<String>,
     /// 会话态按键绑定（`keys.session_actions` 编译一次），不只是导航（还有 `cancel` 等）。
     /// 动作值域在 `wind-config`、表在 `wind-keys`，本 crate 是唯一同时看得见两边的地方。
     pub(crate) session_keys: keymap::KeyBinds<wind_config::SessionAction>,
@@ -312,6 +314,37 @@ impl ConfigBundle {
         // 设置页保存一次就绕过迁移。`normalize` 幂等。
         config.normalize();
         let mut compiled_hotkeys = hotkey::Compiler::new(config.clone()).compile();
+        // 只在装载配置时定位同目录宿主。缺少组件时不能占用应用的快捷键。
+        #[cfg(all(windows, feature = "desktop-ui"))]
+        let voice_helper = if config.keys.voice_enabled {
+            std::env::current_exe()
+                .ok()
+                .map(|exe| exe.with_file_name("wind_voice.exe"))
+                .filter(|path| path.is_file())
+                .and_then(|path| path.into_os_string().into_string().ok())
+        } else {
+            None
+        };
+        compiled_hotkeys.key_down.retain_mut(|entry| {
+            if entry.action != "voice_input" {
+                return true;
+            }
+            #[cfg(all(windows, feature = "desktop-ui"))]
+            {
+                voice_helper.is_some()
+            }
+            #[cfg(all(target_os = "linux", feature = "desktop-ui"))]
+            {
+                // Fcitx5 在本地处理按下、松开和取消。用状态帧的保留位标记，不在服务端吞键。
+                entry.tsf_hash = entry.match_hash | 0x0800_0000;
+                entry.action.clear();
+                true
+            }
+            #[cfg(not(all(feature = "desktop-ui", any(windows, target_os = "linux"))))]
+            {
+                false
+            }
+        });
         // action 用 `schema_bound` 而非 `toggle_mode`：`is_toggle_mode_keycode` 按 action 过滤，
         // 混用会让只在某方案里绑了 rshift 的键在所有方案里都切中英文。
         for vk in &schema_keys.modifier_vks {
@@ -433,6 +466,8 @@ impl ConfigBundle {
         Self {
             config,
             compiled_hotkeys,
+            #[cfg(all(windows, feature = "desktop-ui"))]
+            voice_helper,
             session_keys,
             cn_pairs,
             en_pairs,

@@ -1,5 +1,36 @@
 use super::*;
 
+/// 开关、换键、清除和冲突都必须影响实际下发的热键表。
+#[test]
+fn voice_input_only_claims_an_enabled_free_shortcut() {
+    let mut cfg = Config::default();
+    let binding = |cfg: &Config| {
+        Compiler::new(cfg.clone())
+            .compile()
+            .key_down
+            .into_iter()
+            .find(|e| e.action == "voice_input")
+            .map(|e| e.tsf_hash)
+    };
+    assert_eq!(binding(&cfg), None);
+    cfg.keys.voice_enabled = true;
+    assert_eq!(
+        binding(&cfg),
+        Some(parse_hotkey("ctrl+shift+f8").unwrap() | HOTKEY_POLICY_GLOBAL)
+    );
+    cfg.keys.voice_input = "Alt+Ctrl+V".into();
+    assert_eq!(
+        binding(&cfg),
+        Some(parse_hotkey("ctrl+alt+v").unwrap() | HOTKEY_POLICY_GLOBAL)
+    );
+    cfg.keys.voice_input = cfg.keys.softkeyboard.clone();
+    assert_eq!(binding(&cfg), None);
+    for bad in ["", "none", "v", "shift+a", "ctrl+ralt", "alt+lctrl", "ctrl+0x41", "ctrl+?"] {
+        cfg.keys.voice_input = bad.into();
+        assert_eq!(binding(&cfg), None, "{bad}");
+    }
+}
+
 #[test]
 fn comment_switch_ctrl_registers_key_up_with_session_bit() {
     use crate::comment_lib::{SwitchKey, SwitchMode};

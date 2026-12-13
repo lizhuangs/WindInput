@@ -3,6 +3,7 @@
 import asyncio
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 
@@ -45,6 +46,12 @@ async def synthetic(context, shortcut, wav):
 
 
 async def run():
+    # 隔离的服务端推送，完整状态帧包含配置编译后的 keyDown 表。
+    sock = Path(os.environ["WIND_INPUT_RUNTIME_DIR"]) / "bridge_push.sock"
+    sock.parent.mkdir(parents=True, exist_ok=True)
+    connected = asyncio.get_running_loop().create_future()
+    server = await asyncio.start_unix_server(
+        lambda reader, writer: connected.set_result(writer), path=sock)
     from e2e_client import (
         CAP_PASSWORD, CAP_PREEDIT, IM_IFACE, IM_PATH, SERVICE, STATE_CTRL, STATE_SHIFT,
         MessageBus, new_ctx,
@@ -53,10 +60,31 @@ async def run():
     intro = await bus.introspect(SERVICE, IM_PATH)
     manager = bus.get_proxy_object(SERVICE, IM_PATH, intro).get_interface(IM_IFACE)
     context = await new_ctx(bus, manager, "voice-lab")
+    writer = await asyncio.wait_for(connected, timeout=5)
+    server.close()
 
-    async def shortcut(repeat=False):
+    async def configure(vk):
+        payload = struct.pack("<III", 1, int(bool(vk)), 0)
+        if vk:
+            payload += struct.pack("<I", 0x08030000 | vk)
+        writer.write(struct.pack("<HHI", 0x1001, 0x020C, len(payload)) + payload)
+        await writer.drain()
+        await asyncio.sleep(0.2)
+
+    async def unbound():
+        for released in (False, True):
+            assert not await context.ic.call_process_key_event(
+                0xFFC5, 74, STATE_CTRL | STATE_SHIFT, released, 0)
+
+    await configure(0)
+    await unbound()
+    await configure(0x78)  # Ctrl+Shift+F9
+    await unbound()
+    await configure(0x77)  # Ctrl+Shift+F8
+
+    async def shortcut(repeat=False, f9=False):
         key = context.ic.call_process_key_event
-        args = (0xFFC5, 74, STATE_CTRL | STATE_SHIFT)
+        args = (0xFFC5 + int(f9), 74 + int(f9), STATE_CTRL | STATE_SHIFT)
         assert await key(*args, False, 0)
         if repeat:
             assert await key(*args, False, 0)
@@ -84,6 +112,12 @@ async def run():
         await asyncio.sleep(0.1)
     assert context.commits == ["清风语音"]
     context.commits.clear()
+    await configure(0x78)
+    await shortcut(f9=True)
+    await configure(0)
+    await unbound()
+    assert not context.commits
+    await configure(0x77)
     await shortcut()
     await context.ic.call_reset()
     await asyncio.sleep(0.4)

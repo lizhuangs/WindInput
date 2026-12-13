@@ -1,5 +1,6 @@
 // 听写期间只在主线程持有输入框和面板。工作线程只收发当前宿主的控制信号与最终文本。
 #include "WindEngine.h"
+#include "KeyMap.h"
 
 #include <fcitx-utils/capabilityflags.h>
 #include <fcitx-utils/utf8.h>
@@ -80,7 +81,9 @@ bool WindEngine::voiceKey(fcitx::KeyEvent& event, int code)
     if (event.isRelease() || key.isModifier()) {
         return false;
     }
-    bool trigger = event.key().check(voiceShortcut_);
+    const auto vk = keysymToVK(uint32_t(key.sym()));
+    const auto mods = statesToModifiers(uint32_t(key.states()));
+    const bool trigger = vk != 0 && mode_.voiceShortcut() == ((mods << 16) | vk);
     if (voiceRequest_ != VoiceRequest::Cancel) {
         if (trigger) {
             // 以主线程收到就绪通知为界，避免启动期间按键撞上工作线程的 ready。

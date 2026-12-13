@@ -1329,6 +1329,13 @@ impl MessageHandler for Coordinator {
             // 故命中过就无条件推一次，别指望别的推送顺带纠正。
             self.hotkey_session_force_push
                 .store(true, std::sync::atomic::Ordering::Relaxed);
+            #[cfg(all(windows, feature = "desktop-ui"))]
+            if action == "voice_input" {
+                if let Some(helper) = &self.rt().voice_helper {
+                    self.push_shell_exec(helper, "--wind-tsf", "", "", "");
+                }
+                return KeyAction::Consumed;
+            }
             // 加词热键需返回占位 composition（激活 C++ 转发全部按键），不符 dispatch_hotkey
             // 的「bool→StatusUpdate」契约，故在此特判直接返回 KeyAction。仅中文模式响应。
             if action == "add_word" {

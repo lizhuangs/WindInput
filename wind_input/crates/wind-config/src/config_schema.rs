@@ -600,6 +600,8 @@ static REGISTRY: &[ConfigField] = &[
     f("keys.delete_candidate", Str),
     f("keys.quick_input_select", Str),
     f("keys.take_screenshot", Str),
+    f("keys.voice_enabled", Bool),
+    f("keys.voice_input", Str),
     f("keys.softkeyboard", Str),
     f("keys.global_hotkeys", StrList),
     // `keys.schema_hotkeys` 已废弃、不登记：改写进 key_actions（`switch_schema:<id>`），无兼容

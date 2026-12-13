@@ -650,6 +650,17 @@ impl Compiler {
         // 同一个键可能既是切换键又是选词键（同 hash 两条登记）：TSF 白名单是集合、重复无害；
         // 服务端切换只认 action=="toggle_mode"，别用「key_up 里有这个 key_code」当切换判据。
 
+        // 手改配置撞键时保留已有功能，避免意外启动听写。
+        if h.voice_enabled
+            && let Some(raw) = parse_voice_hotkey(&h.voice_input)
+            && result.match_key_down(raw).is_none()
+        {
+            result.key_down.push(HotkeyEntry {
+                tsf_hash: raw | HOTKEY_POLICY_GLOBAL,
+                match_hash: raw,
+                action: "voice_input".to_string(),
+            });
+        }
         warn_global_hotkey_overflow(&result.key_down);
 
         debug!(
@@ -796,6 +807,23 @@ pub fn parse_hotkey(s: &str) -> Option<u32> {
     }
 
     key_code.map(|kc| calc_key_hash(modifiers, kc))
+}
+
+/// 听写仅接受组合键，避免普通字符、纯修饰键或豆包的右 Alt 触发录音。
+pub fn parse_voice_hotkey(value: &str) -> Option<u32> {
+    let hash = parse_hotkey(value)?;
+    let vk = hash & 0xffff;
+    let mods = (hash >> 16) & MOD_GENERIC_MASK;
+    if value.split('+').any(|part| {
+        let name = part.trim().to_ascii_lowercase();
+        name.starts_with("0x") || matches!(name.as_str(), "lalt" | "ralt" | "lmenu" | "rmenu")
+    }) || (VK_LSHIFT..=VK_RCONTROL).contains(&vk)
+    {
+        return None;
+    }
+    (mods & (MOD_CTRL | MOD_ALT | MOD_WIN) != 0
+        || (mods == MOD_SHIFT && (VK_F1..=VK_F12).contains(&vk)))
+    .then_some(hash)
 }
 
 /// 将键名解析为 Windows 虚拟键码

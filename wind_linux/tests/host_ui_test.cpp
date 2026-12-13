@@ -85,6 +85,20 @@ std::string readFile(const std::string& path)
 
 int main()
 {
+    CASE("完整状态刷新听写快捷键，模式推送保留绑定，停用则释放");
+    {
+        ModeIndicator mode;
+        auto frame = statusFrame(CMD_ACTIVATION_STATUS_PUSH, 0, "");
+        frame.payload[4] = 1;
+        putU32(frame.payload, 0x08030077u);
+        mode.update(frame);
+        CHECK(mode.voiceShortcut() == 0x00030077u);
+        mode.update(modePush(STATUS_CHINESE_MODE));
+        mode.update(statusFrame(CMD_STATE_PUSH, 0, "中"));
+        CHECK(mode.voiceShortcut() == 0x00030077u);
+        mode.update(statusFrame(CMD_STATUS_UPDATE, 0, "", 2));
+        CHECK(mode.voiceShortcut() == 0);
+    }
     CASE("四种状态帧都以 flags 开头，按 STATUS_CHINESE_MODE 取模式");
     for (uint16_t cmd : {CMD_MODE_PUSH, CMD_STATUS_UPDATE, CMD_STATE_PUSH, CMD_ACTIVATION_STATUS_PUSH}) {
         CHECK(modeStatusOf(flagsFrame(cmd, STATUS_CHINESE_MODE | STATUS_FULL_WIDTH))->chinese == true);

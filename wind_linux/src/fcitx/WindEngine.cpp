@@ -278,18 +278,14 @@ WindEngine::WindEngine(fcitx::Instance* instance) : instance_(instance)
 {
     dispatcher_.attach(&instance_->eventLoop());
     if (auto path = std::getenv("WIND_INPUT_VOICE"); path && *path == '/') {
-        const char* key = std::getenv("WIND_INPUT_VOICE_KEY");
-        voiceShortcut_ = fcitx::Key(key ? key : "Control+Shift+F8");
-        if (voiceShortcut_.isValid() && !voiceShortcut_.isModifier()) {
-            voiceHelper_ = path;
-            voiceWatch_ = instance_->watchEvent(
-                fcitx::EventType::InputContextSurroundingTextUpdated, fcitx::EventWatcherPhase::Default,
-                [this](fcitx::Event&) {
-                    if (voiceWorker_.joinable() && !voiceTargetValid()) {
-                        cancelVoice();
-                    }
-                });
-        }
+        voiceHelper_ = path;
+        voiceWatch_ = instance_->watchEvent(
+            fcitx::EventType::InputContextSurroundingTextUpdated, fcitx::EventWatcherPhase::Default,
+            [this](fcitx::Event&) {
+                if (voiceWorker_.joinable() && !voiceTargetValid()) {
+                    cancelVoice();
+                }
+            });
     }
     keyHoldTimeoutMs_ = keyHoldTimeoutMs(std::getenv("WIND_KEY_HOLD_TIMEOUT_MS"));
     // 托盘运行时图标的目录要赶在各 UI 模块构建图标主题之前就在（见 HostUi.h ensureIconDirs）。
@@ -492,6 +488,8 @@ WindEngine::WindEngine(fcitx::Instance* instance) : instance_(instance)
                         panel_->closeMenu(nullptr);
                     }
                     releaseHeldKeys("push_lost");
+                    mode_.clearVoiceShortcut();
+                    cancelVoice();
                 });
             }
         });
@@ -564,7 +562,7 @@ bool WindEngine::reconnect()
         // 激活那一刻没连上，服务从没听说过当前这个文本框：宿主名、密码框、能不能内嵌编码
         // （host.display 的 inline_preedit）全缺，服务端按默认值处理——WPS 这类没有 Preedit
         // 能力位的应用首次打字就既不内嵌、候选窗也不画编码。赶在这次按键之前补上。
-        // 服务重启那条路由 CMD_SERVICE_READY 补报；首次拉起没有这一手，靠的就是这里。
+        // 请求连接和推送连接独立，不能假设服务就绪推送总在首次按键前到达。
         if (focusUnreported_) {
             if (fcitx::InputContext* ic = focusedIC()) {
                 reportFocus(ic);
@@ -878,8 +876,12 @@ bool WindEngine::applyResponse(fcitx::InputContext* ic, const Frame& resp, bool 
 
 void WindEngine::noteMode(const Frame& frame)
 {
+    const auto previous = mode_.voiceShortcut();
     if (mode_.update(frame)) {
         refreshModeIcon();
+    }
+    if (previous != mode_.voiceShortcut()) {
+        cancelVoice();
     }
 }
 
@@ -1290,6 +1292,11 @@ void WindEngine::onPushFrame(Frame frame)
                 if (fcitx::InputContext* ic = focusedIC(); ic && reconnect()) {
                     sendFocusGained(ic);
                 }
+            } else if (!voiceHelper_.empty()) {
+                // 首次聚焦可能早于推送连接，补取包含听写快捷键的激活状态。
+                if (auto* ic = focusedIC(); ic && ensureConnected()) {
+                    sendFocusGained(ic);
+                }
             }
             // 服务端在 push 连接建立时把全屏复位成 false（新服务本就是默认值）：仍全屏就补报，
             // 免得工具栏盖在全屏应用上。首次连上也补——早于复位报的那次会被冲掉。
@@ -1309,7 +1316,7 @@ void WindEngine::onPushFrame(Frame frame)
     case CMD_STATE_PUSH:
     case CMD_ACTIVATION_STATUS_PUSH:
     case CMD_MODE_PUSH:
-        // 别处改了模式（菜单点「英文」、设置程序改配置）：只刷托盘图标。
+        // 完整激活状态还携带听写快捷键。
         noteMode(frame);
         break;
     case CMD_COMMIT_TEXT:

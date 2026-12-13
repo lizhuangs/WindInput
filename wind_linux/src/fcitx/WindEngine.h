@@ -191,7 +191,6 @@ private:
     fcitx::TrackableObjectReference<fcitx::InputContext> currentIC_;
     fcitx::EventDispatcher dispatcher_;
     std::string voiceHelper_;
-    fcitx::Key voiceShortcut_;
     int voiceHeld_ = 0;
     bool voiceReady_ = false;
     std::thread voiceWorker_;

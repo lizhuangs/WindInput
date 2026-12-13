@@ -4970,10 +4970,9 @@ impl Coordinator {
                 self.push_diag_snapshot_config(0);
                 // 热键表重新下发：`ConfigBundle::build` 已重编过，但表要经 activation push 才到得了 DLL
                 // （`RegisterHotKey` 抢占与吃键闸门都建在它上面），上面的 `push_*_config` 都不捎带它。
-                // 只定向推给当前活跃客户端、不广播：`hostRenderAvail` 位按 token 的 pid 算，广播会污染
-                // 别的客户端。没有活跃 token 时下一次 focus_gained 自会带上新表。
+                // Windows 只向活跃客户端推送，Linux 的 Fcitx5 在无焦点时也需更新绑定。
                 let active_token = self.push_server.active_token();
-                if active_token != 0 {
+                if active_token != 0 || cfg!(target_os = "linux") {
                     self.push_activation_status(active_token);
                 }
                 // 语法错误时取代「设置已更新」而不是两条都弹。此时 `self.rt()` 已是新 bundle，读到的
