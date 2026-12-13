@@ -70,10 +70,25 @@ fn session(packet: *mut Packet) -> bool {
     let Some(status) = Status::new() else {
         return false;
     };
-    let session = match wind_voice_asr::Session::load() {
+    let authorization = thread::spawn(wind_voice_asr::Session::for_capture);
+    let mut shown = false;
+    while !authorization.is_finished() {
+        if state.load(Ordering::Acquire) != BOUND || !foreground() {
+            return false;
+        }
+        if !shown && start.elapsed() > Duration::from_millis(300) {
+            status.show("正在检查豆包设备授权…");
+            shown = true;
+        }
+        status.tick();
+    }
+    let session = match authorization
+        .join()
+        .unwrap_or(Err("Voice authorization failed"))
+    {
         Ok(session) => session,
         Err(wind_voice_asr::EXPIRED) => return status.error("豆包设备会话已过期，请更新授权"),
-        Err(_) => return status.error("缺少有效的豆包设备会话，请检查 WIND_VOICE_SESSION"),
+        Err(_) => return status.error("豆包设备授权不可用，请检查会话文件和续期设置"),
     };
     if state.load(Ordering::Acquire) != BOUND || !foreground() {
         return false;

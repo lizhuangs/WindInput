@@ -1,6 +1,18 @@
 use super::*;
 use std::os::unix::net::UnixStream;
 
+// 授权结束时只能为仍在等待的宿主打开麦克风。
+#[test]
+fn cancelled_during_authorization_does_not_start_capture() {
+    let (control, mut host) = UnixStream::pair().unwrap();
+    assert!(host_waiting(&control));
+    host.write_all(b"cancel\n").unwrap();
+    assert!(!host_waiting(&control));
+    let (control, host) = UnixStream::pair().unwrap();
+    drop(host);
+    assert!(!host_waiting(&control));
+}
+
 // 模拟宿主和麦克风，只有完整停止命令才能交出录音。
 fn simulate(command: &[u8], samples: &[u8]) -> Option<Vec<u8>> {
     let (control, mut host) = UnixStream::pair().unwrap();

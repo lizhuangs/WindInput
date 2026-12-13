@@ -15,7 +15,10 @@ impl Drop for Recorder {
 }
 
 pub(super) fn run() -> Option<()> {
-    let session = wind_voice_asr::Session::load().ok()?;
+    let session = wind_voice_asr::Session::for_capture().ok()?;
+    if !host_waiting(&std::io::stdin()) {
+        return None;
+    }
     let parec = option_env!("WIND_PAREC").unwrap_or("/usr/bin/parec");
     let mut cmd = if std::path::Path::new(parec).is_file() {
         let mut cmd = Command::new(parec);
@@ -45,6 +48,7 @@ pub(super) fn run() -> Option<()> {
     };
     let mut recorder = Recorder(
         cmd.env_remove("WIND_VOICE_SESSION")
+            .env_remove("WIND_VOICE_SESSION_PROVIDER")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -58,6 +62,17 @@ pub(super) fn run() -> Option<()> {
     let text = session.recognize(&pcm).ok()?;
     write!(output, "final {text}").ok()?;
     output.flush().ok()
+}
+
+// 续期可能耗时。宿主在此期间取消或断开时，不能再打开麦克风。
+fn host_waiting(control: &impl AsRawFd) -> bool {
+    let mut fd = libc::pollfd {
+        fd: control.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: 仅检查借用中的单个描述符，不阻塞或消费控制消息。
+    unsafe { libc::poll(&mut fd, 1, 0) == 0 }
 }
 
 fn capture(

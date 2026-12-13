@@ -1,4 +1,5 @@
-//! 豆包输入法语音协议。独立子进程使用现有设备会话，不注册设备或读取其他应用数据。
+//! 豆包输入法语音协议。设备会话由显式指定的文件或可信授权程序提供。
+mod authorization;
 use opus::{Application, Channels, Encoder};
 use prost::Message as ProtoMessage;
 use serde_json::{Value, json};
@@ -19,7 +20,7 @@ const INVALID: &str = "Invalid speech response";
 const NETWORK: &str = "Speech connection failed or timed out";
 const SESSION: &str = "Invalid voice session";
 const MISSING: &str = "Set WIND_VOICE_SESSION to an absolute path to an authorized session file";
-/// 会话过期时等待授权方更新本地文件，不自动重试录音。
+/// 已过期的会话不能上传录音。
 pub const EXPIRED: &str = "Voice session expired";
 /// 服务端拒绝或取消会话，错误正文可能包含个人信息。
 pub const REJECTED: &str = "Speech session rejected";
@@ -41,6 +42,13 @@ impl Session {
     }
 
     fn from_path(path: &std::path::Path) -> Result<Self, &'static str> {
+        let session = Self::read_file(path)?;
+        session.check_expiry()?;
+        Ok(session)
+    }
+
+    // 续期需要比对已过期的设备标识。过期数据只在模块内部使用。
+    fn read_file(path: &std::path::Path) -> Result<Self, &'static str> {
         if !path.is_absolute() || !path.is_file() {
             return Err(MISSING);
         }
@@ -61,10 +69,16 @@ impl Session {
         file.take(MAX_SESSION as u64 + 1)
             .read_to_end(&mut data)
             .map_err(|_| SESSION)?;
-        Self::parse(&data)
+        Self::decode(&data)
     }
 
     fn parse(data: &[u8]) -> Result<Self, &'static str> {
+        let session = Self::decode(data)?;
+        session.check_expiry()?;
+        Ok(session)
+    }
+
+    fn decode(data: &[u8]) -> Result<Self, &'static str> {
         if data.len() > MAX_SESSION {
             return Err(SESSION);
         }
@@ -84,25 +98,29 @@ impl Session {
             .get("expires_at")
             .map(|v| v.as_u64().ok_or(SESSION))
             .transpose()?;
-        let session = Self {
+        Ok(Self {
             aid: number("aid")?,
             device: number("device_id")?,
             token: token.to_owned(),
             expires_at,
-        };
-        session.check_expiry()?;
-        Ok(session)
+        })
     }
 
     fn check_expiry(&self) -> Result<(), &'static str> {
+        if self.expires_within(0)? {
+            return Err(EXPIRED);
+        }
+        Ok(())
+    }
+
+    fn expires_within(&self, seconds: u64) -> Result<bool, &'static str> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| SESSION)?
             .as_secs();
-        if self.expires_at.is_some_and(|until| until <= now) {
-            return Err(EXPIRED);
-        }
-        Ok(())
+        Ok(self
+            .expires_at
+            .is_some_and(|until| until <= now.saturating_add(seconds)))
     }
 
     fn handshake(&self) -> Result<Request, &'static str> {
