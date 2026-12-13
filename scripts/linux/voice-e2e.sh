@@ -29,33 +29,7 @@ if [ "$#" -eq 1 ] || { [ "$#" -eq 2 ] && [ "$2" = "--native-only" ]; }; then
     printf '#!/bin/sh\nexec python3 "$REP/scripts/linux/voice_e2e.py" --fixture\n' >"$W/host"
     export WIND_INPUT_SERVICE="$W/service" WIND_VOICE_SESSION=offline-fixture
     printf '#!/bin/sh\n[ "$#" -eq 1 ] && [ "$1" = "--voice-native" ] || exit 1\nexec python3 "$REP/scripts/linux/voice_e2e.py" --native-fixture\n' >"$W/service"
-    printf '#!/bin/sh\n[ "$#" -eq 0 ] || exit 1\nexec python3 "$REP/scripts/voice/native_voice.py"\n' >"$W/external"
-    # 实际运行外部宿主，仅替换未随仓库分发的社区录音模块。
-    bridge="$XDG_CONFIG_HOME/WindInput/voice-bridge/bridge"
-    mkdir -p "$bridge"
-    cat >"$bridge/audio.py" <<'PY'
-import asyncio
-import os
-from pathlib import Path
-
-
-class Session:
-    def __init__(self, on_event, source, *, organize):
-        assert not organize
-        self.on_event = on_event
-        self.stop = asyncio.Event()
-        self.cancel = asyncio.Event()
-
-    async def run(self):
-        self.on_event("recording", None)
-        work = Path(os.environ["W"])
-        (work / "ready").touch()
-        while not self.stop.is_set() and not self.cancel.is_set():
-            await asyncio.sleep(0.01)
-        if self.cancel.is_set():
-            (work / "external-cancelled").touch()
-        return {"text": "外部听写"}
-PY
+    printf '#!/bin/sh\n[ "$#" -eq 0 ] || exit 1\nexec python3 "$REP/scripts/linux/voice_e2e.py" --external-fixture\n' >"$W/external"
     chmod 700 "$W/service" "$W/external"
     if [ "$#" -eq 2 ]; then export WIND_INPUT_VOICE="$W/absent"; fi
 elif [ "$#" -eq 3 ] && [ "$2" = "--allow-online-synthetic" ] && [ "$$" -eq 1 ]; then

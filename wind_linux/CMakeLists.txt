@@ -188,12 +188,13 @@ if(WIND_BUILD_ADDON)
     set(WIND_VOICE_HELPER "${CMAKE_INSTALL_FULL_LIBEXECDIR}/windinput/voice/linux_voice.py"
         CACHE FILEPATH "Linux 豆包听写宿主路径")
     target_compile_definitions(windinput PRIVATE WIND_DOUBAO_VOICE="${WIND_VOICE_HELPER}")
-    set(WIND_NATIVE_VOICE_HELPER "${CMAKE_INSTALL_FULL_LIBEXECDIR}/windinput/voice/native_voice.py"
-        CACHE FILEPATH "原生听写宿主的绝对路径")
-    target_compile_definitions(windinput PRIVATE WIND_NATIVE_VOICE="${WIND_NATIVE_VOICE_HELPER}")
+    # 兼容旧构建目录中已移除的默认脚本路径，保留打包者指定的其他路径。
     if(WIND_NATIVE_VOICE_HELPER STREQUAL "${CMAKE_INSTALL_FULL_LIBEXECDIR}/windinput/voice/native_voice.py")
-        install(PROGRAMS ../scripts/voice/native_voice.py DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/windinput/voice")
+        unset(WIND_NATIVE_VOICE_HELPER CACHE)
     endif()
+    set(WIND_NATIVE_VOICE_HELPER "${CMAKE_INSTALL_PREFIX}/lib/windinput/wind_input_voice"
+        CACHE FILEPATH "Rust 原生听写程序路径")
+    target_compile_definitions(windinput PRIVATE WIND_NATIVE_VOICE="${WIND_NATIVE_VOICE_HELPER}")
     if(WIND_VOICE_HOST)
         set(voice_dir "${CMAKE_INSTALL_LIBEXECDIR}/windinput/voice")
         install(PROGRAMS ../scripts/voice/linux_voice.py DESTINATION "${voice_dir}")

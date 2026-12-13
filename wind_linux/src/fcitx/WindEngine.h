@@ -52,8 +52,10 @@ FCITX_CONFIG_ENUM_NAME(VoiceBackend, "跟随清风设置", "原生模式", "桥�
 
 /// 默认使用服务下发的模式。保留 Fcitx5 旧配置的「原生模式」作为外部宿主入口。
 FCITX_CONFIGURATION(WindConfig,
-                    fcitx::Option<VoiceBackend> voiceMode{this, "VoiceMode", "语音输入模式（原生模式使用外部组件）",
+                    fcitx::Option<VoiceBackend> voiceMode{this, "VoiceMode", "语音输入模式（原生模式使用独立宿主）",
                         VoiceBackend::Follow};
+                    fcitx::Option<bool> nativeHold{this, "NativeHold",
+                        "单独启用原生模式右 Alt 听写（音频发送至豆包云端）", false};
                     fcitx::ExternalOption settings{this, "WindSetting", "清风输入法设置",
                                                    settingsPath()};);
 
@@ -170,6 +172,7 @@ private:
     void handleVoiceAlt(fcitx::KeyEvent& event);
     bool voiceKey(fcitx::KeyEvent& event, int code);
     bool useNativeService() const;
+    bool voiceHoldEnabled() const;
     void cancelVoice();
     void voiceStatus(const char* message);
     void voiceError(const char* message);

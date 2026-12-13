@@ -1,15 +1,15 @@
 # Deepin 上的豆包语音识别与清风接入
 
-本文记录 Deepin 25、X11、Fcitx5 上独立社区插件的测试。测试时由插件接收右 Alt 并将识别结果写回原输入框。下文描述的是社区组件的行为，不能据此推断官方 Android 客户端的注册要求。
+本文记录 Deepin 25、X11、Fcitx5 上独立社区插件的测试。插件的行为不能用于推断官方 Android 客户端的注册要求。
 
-清风已提供可选的 [Linux 外部宿主](../../scripts/voice/LINUX.md)，社区识别组件需另行提供。清风内置的 Rust 原生模式独立管理授权会话，三端客户端的证据见[设备与会话复核](voice-device-lifecycle.md)。
+Linux 安装包随附独立 Rust 听写程序，右 Alt 与上屏由清风管理，见 [Linux 听写说明](../../scripts/voice/LINUX.md#原生模式)。选择「跟随清风设置」时，清风内置的 Rust 原生模式独立管理授权会话，三端客户端的证据见[设备与会话复核](voice-device-lifecycle.md)。
 
 如果要求由 Windows 版豆包 1.1.3.7 负责录音与联网识别，清风已有可选的
 [Wine 听写宿主](../../scripts/voice/LINUX.md)。它启动官方 `ImeService.exe` 和
 `wine_host.exe`，使用独立前缀。本文的社区方案可以独立于 Wine 运行，音频同样会发送到云端。
 两条路径使用的服务端模型和处理策略是否一致，尚无验证结果。
 
-## 已部署的社区方案
+## 独立社区插件的工作方式
 
 - [doubao-ime-linux](https://github.com/royess/doubao-ime-linux/tree/cfb2af9fb191e0c1528975490c91011b2ea2106b)
   提供 Fcitx5 插件、录音和会话管理。其键盘引擎另经本地适配，使用 Wine 11 加载 Windows 1.1.3.7。
@@ -48,16 +48,18 @@
 | `extra.app_name`、`extra.input_mode`、`extra.cell_compress_rate` | `com.android.chrome`、`tool`、`8` |
 | `extra.did` | 本地设备标识 |
 
-## 直接集成到清风的方案
+## 清风原生模式
 
 落点为 Linux 宿主的按键准入和原输入框回填，复用
 [VoiceInput.cpp](../../wind_linux/src/fcitx/VoiceInput.cpp) 与
 [VoiceSession.cpp](../../wind_linux/src/core/VoiceSession.cpp)。录音、网络和凭据读写放进独立进程，
 避免阻塞按键线程。清风负责快捷键、敏感输入框检查、焦点校验、取消与唯一一次上屏。
 
-1. 为社区适配器增加符合清风协议的单次听写程序。复用录音和识别层，跳过社区插件的按键与提交逻辑。
-   在具备原生模式入口的构建中，`WIND_INPUT_NATIVE_VOICE` 指向该程序的绝对路径。
-   适配器的 `entry.py` 接受 JSONL 音频，直接填入该路径会发生协议不匹配。
+1. [Rust 单次听写程序](../../wind_input/apps/voice/src/linux/mod.rs)用 `parec` 采集默认音源，
+   独立完成 Opus 编码、设备注册、TLS 连接、Protobuf 编解码及最终文本校验。每用户凭据存于
+   `${XDG_STATE_HOME:-$HOME/.local/state}/WindInput/voice/account.json`，权限为 0600。
+   遇到服务发现失败且尚未收到转写时，最多重连两次，
+   使用相同设备凭据重发本次内存中的音频。已有文字、用户取消或其他错误均停止重试。
 2. 录音准备好后向标准输出写入 `ready\n` 并刷新。收到 `stop\n` 后结束采集并等待最终确认，
    写入 `final ` 加 UTF-8 正文，成功退出。正文上限为 65536 字节。取消、超时、断线或管道关闭时丢弃结果。
 3. 第一阶段只提交最终文本。清风现有协议在录音期间收到额外输出会终止会话。
@@ -67,7 +69,6 @@
 
 ## 验证范围
 
-在清风激活的独立 Fcitx5 输入上下文中，通过右 Alt 事件和虚拟音频设备输入合成中文语音，
-收到了完整的识别结束事件及一次正确的 `CommitString`。测试后恢复系统默认音源。
-该测试覆盖社区插件到云端再到输入框的流程。实体麦克风收音、Windows 官方模型一致性、
-清风直接调用社区后端和智能文字整理均未在此次测试中验证。
+独立社区插件和清风原生模式分别在清风激活的 Fcitx5 测试输入框中通过右 Alt 事件与虚拟音源验证。
+关闭独立语音服务和它的快捷键后，清风原生模式将合成中文语音正确提交一次，并验证了服务发现失败后的重连。
+单次宿主收到取消指令后退出且无文字输出。实体麦克风收音、Windows 官方模型一致性和智能文字整理仍待验证。

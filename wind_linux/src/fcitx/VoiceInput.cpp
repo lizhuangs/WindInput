@@ -36,8 +36,9 @@ bool editable(fcitx::InputContext* ic)
 void WindEngine::setConfig(const fcitx::RawConfig& raw)
 {
     const auto previous = *config_.voiceMode;
+    const bool previousHold = *config_.nativeHold;
     config_.load(raw, true);
-    if (previous != *config_.voiceMode) {
+    if (previous != *config_.voiceMode || previousHold != *config_.nativeHold) {
         cancelVoice();
     }
     fcitx::safeSaveAsIni(config_, "conf/windinput.conf");
@@ -55,6 +56,7 @@ void WindEngine::reloadConfig()
         raw.setValueByPath("VoiceMode", VoiceBackendToString(mode));
     }
     const auto previous = *config_.voiceMode;
+    const bool previousHold = *config_.nativeHold;
     config_.load(raw);
     const bool external = *config_.voiceMode == VoiceBackend::External;
     const char* helper = std::getenv(external ? "WIND_INPUT_NATIVE_VOICE" : "WIND_INPUT_VOICE");
@@ -62,7 +64,7 @@ void WindEngine::reloadConfig()
         helper = external ? WIND_NATIVE_VOICE : WIND_DOUBAO_VOICE;
     }
     std::string path = *helper == '/' && access(helper, X_OK) == 0 ? helper : "";
-    if (previous != *config_.voiceMode || path != voiceHelper_) {
+    if (previous != *config_.voiceMode || previousHold != *config_.nativeHold || path != voiceHelper_) {
         cancelVoice();
         voiceHelper_ = std::move(path);
     }
@@ -71,6 +73,12 @@ void WindEngine::reloadConfig()
 bool WindEngine::useNativeService() const
 {
     return *config_.voiceMode == VoiceBackend::Follow && mode_.nativeVoice();
+}
+
+bool WindEngine::voiceHoldEnabled() const
+{
+    return mode_.voiceShortcut()
+        || (*config_.voiceMode == VoiceBackend::External && *config_.nativeHold);
 }
 
 void WindEngine::voiceStatus(const char* message)
@@ -202,7 +210,7 @@ void WindEngine::handleVoiceAlt(fcitx::KeyEvent& event)
     }
 
     auto* ic = event.inputContext();
-    if (altVoicePending_ || voiceWorker_.joinable() || !mode_.voiceShortcut()
+    if (altVoicePending_ || voiceWorker_.joinable() || !voiceHoldEnabled()
         || statesToModifiers(uint32_t(key.states())) != 0 || !editable(ic)
         || ic != focusedIC() || router_.hasComposition() || candidatesVisible_) {
         return;
@@ -213,7 +221,7 @@ void WindEngine::handleVoiceAlt(fcitx::KeyEvent& event)
         [this, target = ic->watch(), initial = position(ic)](fcitx::EventSourceTime*, uint64_t) {
             altVoicePending_ = false;
             auto* current = target.get();
-            if (mode_.voiceShortcut() && current && current == focusedIC() && editable(current) && position(current) == initial
+            if (voiceHoldEnabled() && current && current == focusedIC() && editable(current) && position(current) == initial
                 && !voiceWorker_.joinable() && !router_.hasComposition() && !candidatesVisible_) {
                 altVoiceActive_ = true;
                 startVoice(current);

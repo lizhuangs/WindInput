@@ -150,11 +150,16 @@ async def run():
     uri = "fcitx://config/addon/windinput"
     backend, _ = await ctl.call_get_config(uri)
     assert backend.value["VoiceMode"].value == "跟随清风设置"
+    assert backend.value["NativeHold"].value == "False"
 
-    async def select_backend(mode):
-        await ctl.call_set_config(uri, Variant("a{sv}", {"VoiceMode": Variant("s", mode)}))
+    async def select_backend(mode, *, native_hold=False):
+        await ctl.call_set_config(uri, Variant("a{sv}", {
+            "VoiceMode": Variant("s", mode),
+            "NativeHold": Variant("s", str(native_hold)),
+        }))
         current, _ = await ctl.call_get_config(uri)
         assert current.value["VoiceMode"].value == mode
+        assert current.value["NativeHold"].value == str(native_hold)
 
     key = context.ic.call_process_key_event
 
@@ -176,6 +181,23 @@ async def run():
     await key(0xFFEA, 108, 8, True, 0)
     assert not context.commits and not (work / "ready").exists()
     await hold_alt("外部听写")
+    # 无服务快捷键时，只有显式选择独立宿主并开启长按才可启动。
+    await configure(0)
+    for mode, enabled in (("原生模式", False), ("跟随清风设置", True), ("桥接模式", True)):
+        await select_backend(mode, native_hold=enabled)
+        await key(0xFFEA, 108, 0, False, 0)
+        await asyncio.sleep(0.55)
+        await key(0xFFEA, 108, 8, True, 0)
+        assert not context.commits and not (work / "ready").exists()
+    await select_backend("原生模式", native_hold=True)
+    await unbound()
+    await hold_alt("外部听写")
+    # 长按尚未触发时关闭开关，已排队的定时器必须失效。
+    await key(0xFFEA, 108, 0, False, 0)
+    await select_backend("原生模式")
+    await asyncio.sleep(0.55)
+    await key(0xFFEA, 108, 8, True, 0)
+    assert not context.commits and not (work / "ready").exists()
     await configure(0x77, native=True)
     await key(0xFFEA, 108, 0, False, 0)
     await wait_ready()
@@ -218,14 +240,15 @@ async def run():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--native-fixture"]:
+    if sys.argv[1:] in (["--native-fixture"], ["--external-fixture"]):
+        external = sys.argv[1] == "--external-fixture"
         print("ready", flush=True)
         (Path(os.environ["W"]) / "ready").touch()
         command = sys.stdin.readline()
         if command == "stop\n":
-            sys.stdout.write("final 清风原生")
+            sys.stdout.write("final 外部听写" if external else "final 清风原生")
         elif command == "cancel\n":
-            (Path(os.environ["W"]) / "native-cancelled").touch()
+            (Path(os.environ["W"]) / ("external-cancelled" if external else "native-cancelled")).touch()
     elif sys.argv[1:] == ["--fixture"]:
         work = Path(os.environ["W"])
         if (work / "starting").exists():
