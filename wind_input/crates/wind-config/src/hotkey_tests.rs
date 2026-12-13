@@ -25,7 +25,16 @@ fn voice_input_only_claims_an_enabled_free_shortcut() {
     );
     cfg.keys.voice_input = cfg.keys.softkeyboard.clone();
     assert_eq!(binding(&cfg), None);
-    for bad in ["", "none", "v", "shift+a", "ctrl+ralt", "alt+lctrl", "ctrl+0x41", "ctrl+?"] {
+    for bad in [
+        "",
+        "none",
+        "v",
+        "shift+a",
+        "ctrl+ralt",
+        "alt+lctrl",
+        "ctrl+0x41",
+        "ctrl+?",
+    ] {
         cfg.keys.voice_input = bad.into();
         assert_eq!(binding(&cfg), None, "{bad}");
     }
