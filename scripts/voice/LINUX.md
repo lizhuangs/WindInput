@@ -4,10 +4,10 @@
 
 ## 使用开发包
 
-适用于 Ubuntu 24.04 x86_64，需另装同版清风服务与 Fcitx5。开发包包含插件、配置描述、听写脚本与本仓编译的 Wine 宿主。它不包含第三方程序、词库或已初始化前缀。校验后解压到新的用户目录，检查下节运行依赖，再按“仅对当前会话试用”操作。
+适用于 Ubuntu 24.04 x86_64。需要 Fcitx5、支持语音配置的清风核心和配套的 `wind-setting`。仅凭版本号无法判断是否支持，设置页应有「按键 → 语音输入」，且服务支持 `keys.voice_enabled`。原版 0.137.0-beta.1 不带这两个配置项。开发包包含插件、配置描述、听写脚本与本仓编译的 Wine 宿主，不含清风核心、设置程序、第三方程序、词库或已初始化前缀。校验后解压到新的用户目录，检查下节运行依赖，再按“仅对当前会话试用”操作。
 
 ```sh
-file=windinput-voice-0.137.0-beta.1-ubuntu24.04-amd64.tar.gz
+file=windinput-voice-0.137.0-beta.1-settings-ubuntu24.04-amd64.tar.gz
 sha256sum -c "$file.sha256"
 root="$HOME/.local/opt/windinput-voice"
 mkdir -p "$HOME/.local/opt"
@@ -53,15 +53,16 @@ python3 "$voice/linux_voice.py" --prepare "${DOUBAO_DIR:?Set DOUBAO_DIR}" "$voic
 
 ```sh
 export WIND_INPUT_VOICE="$voice/linux_voice.py"
-export WIND_INPUT_VOICE_KEY="Control+Shift+F8"
 export FCITX_ADDON_DIRS="$root/lib/fcitx5:${FCITX_ADDON_DIRS:-/usr/lib/x86_64-linux-gnu/fcitx5}"
 export FCITX_DATA_DIRS="$root/share/fcitx5:${FCITX_DATA_DIRS:-/usr/share/fcitx5}"
 fcitx5 -rd
 ```
 
+需要配套的新清风核心、设置程序和 Fcitx5 插件。在清风设置的「按键 → 语音输入」启用豆包语音输入并保存。快捷键由服务下发，默认 Ctrl+Shift+F8。旧的 `WIND_INPUT_VOICE_KEY` 已停用。未收到支持语音的服务状态时不占用快捷键。
+
 选择清风，点入没有选区的普通输入框。在没有组字或候选时按一次 **Ctrl+Shift+F8**。看到“正在听写”再说话，第二次按同一快捷键结束。按 **Esc** 放弃。启动期间再按快捷键也会放弃。首次启动有等待时间，输入框若不显示辅助面板，请通过系统录音指示确认采音是否开始。录音上限为 60 秒。单行结果通过 Fcitx5 原输入上下文提交一次。收不到最终文字时不会重试写入。
 
-关闭时清除 `WIND_INPUT_VOICE` 或将 `WIND_INPUT_VOICE_KEY` 设为空字符串，恢复原有 Fcitx5 模块路径后重启 Fcitx5。辅助程序按次运行，无需常驻进程。
+日常停用可在清风设置关闭开关，改键或停用会取消当前听写。若要移除组件，清除 `WIND_INPUT_VOICE` 并恢复原有 Fcitx5 模块路径后重启 Fcitx5。辅助程序按次运行，无需常驻进程。
 
 ## 隔离、协议与限制
 

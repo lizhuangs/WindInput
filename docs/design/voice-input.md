@@ -53,9 +53,9 @@
 
 ## 3. 当前实现与后续统一方案
 
-Linux 的 `VoiceInput.cpp` 只在启用后匹配快捷键。每次由工作线程用一对私有 socket 启动一个宿主，停止后等待最终文本和成功退出，再经 Fcitx5 的 EventDispatcher 回到主线程。服务内的普通 push 不参与。豆包工具栏、波形和剪贴板回退均限定在专用 Xvfb 和 Wine 前缀内。宿主不依赖尚未验证的 RPC 取文及回执接口。
+Linux 的 `VoiceInput.cpp` 只在启用后匹配快捷键。每次由工作线程用一对私有 socket 启动一个宿主，停止后等待最终文本和成功退出，再经 Fcitx5 的 EventDispatcher 回到主线程。服务推送快捷键，听写结果留在插件与宿主之间。豆包工具栏、波形和剪贴板回退均限定在专用 Xvfb 和 Wine 前缀内。宿主不依赖尚未验证的 RPC 取文及回执接口。
 
-Windows 使用现有命令绑定、TSF 进程与匿名共享映射，按 Enter 确认后才写入。两端的会话一次性，失败不重投。下列独立 Rust 宿主、协议、按键配置和统一结算属于后续方案，未随开发版启用。
+Windows 使用专用快捷键、TSF 进程与匿名共享映射，按 Enter 确认后才写入。两端的会话一次性，失败不重投。下列独立 Rust 宿主、协议和统一结算属于后续方案，未随开发版启用。
 
 ```text
 Fcitx5 addon ↔ wind-bridge ↔ wind-coordinator ↔ 语音宿主 ↔ Wine x64 辅助进程 ↔ 豆包 RPC
@@ -68,7 +68,11 @@ Windows TSF ↔ wind-bridge ↔ wind-coordinator ↔ 语音宿主 ↔ 原生 x64
 
 ## 4. 统一入口设计与平台实现
 
-默认关闭，建议新增可清空的 `keys.voice_input`，由用户绑定。按 [功能落点指引](../architecture/feature-placement-guide.md) 在 P0 检查能力和上下文，P2 增加 `ModeKind::Voice`。有组合、候选或其他独占模式时不启动。不接词典与候选排序。忽略按键自动重复。
+在清风设置「按键 → 语音输入」设置 `keys.voice_enabled` 和 `keys.voice_input`。默认关闭，默认组合键为 `ctrl+shift+f8`。关闭保留键值，取消绑定写入 `none`。建议使用 Ctrl 或 Alt 加功能键。快捷键只在清风中使用，设置程序按启用状态提示冲突，核心遇到已占用的组合键时保留原功能。旧版手工配置的听写命令独立生效，升级时应移除那一项。
+
+Windows 在加载配置时检查同目录的 `wind_voice.exe`，缺少宿主时不注册快捷键。Linux 的 `ConfigBundle` 将按键哈希与标记位 `0x08000000` 合并，通过完整状态的 keyDown 表发给 Fcitx5。插件按原始键值和修饰键匹配，普通 `CMD_STATE_PUSH` 不替换热键表。推送连接断开时取消听写并释放绑定。
+
+后续统一方案可按[功能落点指引](../architecture/feature-placement-guide.md)在 P0 检查能力和上下文，P2 增加 `ModeKind::Voice`。有组合、候选或其他独占模式时不启动。不接词典与候选排序。忽略按键自动重复。
 
 | 状态 | 事件及动作 |
 |---|---|
@@ -82,7 +86,7 @@ Windows TSF ↔ wind-bridge ↔ wind-coordinator ↔ 语音宿主 ↔ 原生 x64
 
 ### Linux
 
-当前版本用 `WIND_INPUT_VOICE` 和 `WIND_INPUT_VOICE_KEY` 配置，第二次按键结束，Esc 放弃。每个会话持有原 IC 的弱引用，拒绝在有组字、候选、敏感标记或已知选区时启动。失焦、reset 和可见上下文改变会让整次会话失效。宿主不支持周边文本时只能依赖 IC、焦点和 reset 通知。上线前需评估这类宿主的确认方式。
+Linux 由 `WIND_INPUT_VOICE` 指定可信宿主路径，开关与快捷键由清风设置管理，第二次按键结束，Esc 放弃。每个会话持有原 IC 的弱引用，拒绝在有组字、候选、敏感标记或已知选区时启动。失焦、reset 和可见上下文改变会让整次会话失效。宿主不支持周边文本时只能依赖 IC、焦点和 reset 通知。上线前需评估这类宿主的确认方式。
 
 如果后续将转写移入核心，跨进程提交需要遵守以下约束。
 
@@ -98,7 +102,7 @@ Windows TSF ↔ wind-bridge ↔ wind-coordinator ↔ 语音宿主 ↔ 原生 x64
 
 **可选的原生编辑框回填**。通过 `keys.key_actions` 的 `command:proc.run` 启动 GUI 版宿主，参数为 `--insert`。宿主展示窗口前绑定原生编辑框，允许焦点移入听写窗口。确认前窗口失焦即放弃。按 Enter 后恢复原窗口，等待原编辑框获得焦点，复核身份、可写性、长度、空选区和光标位置。用 `EM_REPLACESEL` 定向写入一次，检查长度与光标增量，不重试。此路径不会经过 WindInput 的词频、上屏历史或统计。测试框启动宿主的真实听写已验证原光标插入和另一框不变。该模式的快捷键分派未做实机联调。
 
-**TSF 实验路径**。命令 `proc.run` 经 `CMD_SHELL_EXEC` 进入前台 TSF 客户端。仅当程序为安装根目录下的 `wind_voice.exe`、参数为 `--wind-tsf` 且未指定动词或窗口显示方式时，AsyncReader 走专用启动路径。每次创建匿名映射，进程句柄继承列表只传这一项。消息窗口只接收启动通知和定时器，不接收文本或外部指针。构建和配置见 [语音验证说明](../../scripts/voice/README.md)。
+**TSF 听写入口**。协调器匹配 `voice_input` 后经 `CMD_SHELL_EXEC` 通知前台 TSF 客户端。仅当程序为安装根目录下的 `wind_voice.exe`、参数为 `--wind-tsf` 且未指定动词或窗口显示方式时，AsyncReader 走专用启动路径。每次创建匿名映射，进程句柄继承列表只传这一项。消息窗口只接收启动通知和定时器，不接收文本或外部指针。构建和配置见[语音验证说明](../../scripts/voice/README.md)。
 
 1. `VoiceSession.cpp` 在 TSF 线程保留原文档、上下文和空选区的范围副本。启动排队期间焦点代次变化就放弃。读取锁内检查可编辑状态和密码信号，绑定后才允许辅助进程打开听写窗口。
 2. 原上下文的专用 `ITfTextEditSink` 在听写期间继续监听，即使语言栏随文档失焦解除了普通监听。听写期间更换文档、栈变化、文本或选区变化、停用输入法都会取消。用户确认后先在听写进程恢复原输入法，再由 `Bound` 进入 `Returning`，允许浏览器在前台切换时短暂经过临时文档。只有原窗口和编辑焦点恢复后才能发布一次单行结果。主进程要求子进程已成功退出。

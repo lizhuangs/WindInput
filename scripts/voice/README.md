@@ -35,11 +35,14 @@ cl.exe /nologo /utf-8 /std:c++17 /EHsc /W4 /WX /MT /O2 /DUNICODE /D_UNICODE /Iwi
 
 最后一条命令会打开短暂的 RichEdit 测试窗口，使用真实的 TSF 上下文和编辑锁，子进程只返回固定文字。请在空闲的交互桌面运行。若要测试真实录音，可运行 `& "$out/tsf-out/windows_tsf_tests.exe" --demo`。它会打开同目录的 `wind_voice.exe`，按住右 Alt 说一句短句，松开并等待核对提示，再按 Enter。测试检查文字插入 A 和 B 之间，成功时输出 `passed=1`。测试驱动直接调用会话代码，未覆盖已注册输入法的命令路由和密码识别。
 
-实际试用时，使用包含新 DLL 的 WindInput，给安装根目录放入配套的 `wind_voice.exe`。以下全局绑定示例需改成该程序的真实绝对路径，保留已有绑定。旧 DLL 无法识别专用参数。不要直接运行 `--tsf-child`，它只供进程间通信。
+使用配套的清风开发版、设置程序和 TSF DLL，将 `wind_voice.exe` 放在服务同目录。在清风设置的「按键 → 语音输入」启用豆包语音输入并保存。默认关闭，开启后使用 Ctrl+Shift+F8，也可改为其他组合键。开启前移除以前手工添加的 `command:proc.run(..., "--wind-tsf")` 听写绑定，防止旧命令独立启动。旧 DLL 无法识别专用参数。不要直接运行 `--tsf-child`。
+
+等价的用户配置如下，已有 `[keys]` 时合并这两个字段。
 
 ```toml
-[keys.key_actions]
-"ctrl+shift+f8" = 'command:proc.run("D:/Tools/WindInput/wind_voice.exe", "--wind-tsf")'
+[keys]
+voice_enabled = true
+voice_input = "ctrl+shift+f8"
 ```
 
 切换到已配置快捷键的清风开发版，在可写文档中清空选区并结束组字。按 `Ctrl+Shift+F8`，等到“WindInput 语音输入 · 豆包”小窗出现，光标在小窗内时再长按右 Alt。看到波形后说话，松开结束，出现核对提示后按一次 Enter。单独在原应用按右 Alt 不会启动清风听写。无需手动切到豆包。
