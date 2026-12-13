@@ -188,9 +188,9 @@ if(WIND_BUILD_ADDON)
     set(WIND_VOICE_HELPER "${CMAKE_INSTALL_FULL_LIBEXECDIR}/windinput/voice/linux_voice.py"
         CACHE FILEPATH "Linux 豆包听写宿主路径")
     target_compile_definitions(windinput PRIVATE WIND_DOUBAO_VOICE="${WIND_VOICE_HELPER}")
-    target_compile_definitions(windinput PRIVATE
-        WIND_NATIVE_VOICE="${CMAKE_INSTALL_FULL_LIBEXECDIR}/windinput/voice/native_voice.py")
-    install(PROGRAMS ../scripts/voice/native_voice.py DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/windinput/voice")
+    set(WIND_NATIVE_VOICE_HELPER "${CMAKE_INSTALL_PREFIX}/lib/windinput/wind_input_voice"
+        CACHE FILEPATH "Rust 原生听写程序路径")
+    target_compile_definitions(windinput PRIVATE WIND_NATIVE_VOICE="${WIND_NATIVE_VOICE_HELPER}")
     if(WIND_VOICE_HOST)
         set(voice_dir "${CMAKE_INSTALL_LIBEXECDIR}/windinput/voice")
         install(PROGRAMS ../scripts/voice/linux_voice.py DESTINATION "${voice_dir}")

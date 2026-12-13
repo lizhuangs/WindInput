@@ -26,6 +26,7 @@ URL:            https://windinput.com
 Requires:       fcitx5 >= 5.0.14
 # 运行时 dlopen 的库，ELF 里没有 NEEDED，自动依赖看不到
 Requires:       fontconfig
+Requires:       /usr/bin/parec
 # scriptlet 用 pkill：写成文件依赖，Fedora（procps-ng）与 openSUSE（procps）包名不同
 Requires(post):   /usr/bin/pkill
 Requires(postun): /usr/bin/pkill

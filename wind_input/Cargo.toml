@@ -38,6 +38,7 @@ members = [
     "crates/wind-sync",
     "crates/wind-lan",
     "apps/service",
+    "apps/voice",
     "apps/extension_host",
     "apps/sync",
     "apps/rpc",

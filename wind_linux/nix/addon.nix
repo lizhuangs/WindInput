@@ -84,6 +84,7 @@ stdenv.mkDerivation {
       -DCMAKE_INSTALL_DATADIR=share \
       -DWIND_BUILD_ADDON=ON \
       -DWIND_SERVICE_PATH="${service}/lib/windinput/wind_input" \
+      -DWIND_NATIVE_VOICE_HELPER="${service}/lib/windinput/wind_input_voice" \
       -DWIND_ADDON_VERSION="${version}" \
       -DWIND_SETTING_PATH="${setting}/lib/windinput/wind_setting"
     runHook postConfigure

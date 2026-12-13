@@ -43,8 +43,12 @@ sudo apt install ./windinput_*.deb     # 会带上 fcitx5 及 GTK/Qt 前端
 
 升级只需 `fcitx5 -rd`（或重新登录）。
 
+语音输入可在 Fcitx5 清风配置中选择「原生模式」，勾选「单独启用原生模式右 Alt 听写」。
+长按右 Alt 看到「正在听写」后说话，松开上屏，Esc 取消。录音通过非官方协议发送到豆包云端。
+安装包自带 Rust 听写程序，首次使用自动注册设备。需要可用的 PulseAudio 或 PipeWire Pulse 音源。
+
 包里带图形设置程序（`/usr/lib/windinput/wind_setting`）：应用菜单「清风输入法设置」，或输入时按
-`Ctrl+Shift+]`。构建时需要兄弟仓库 `../wind-setting` 与 `../wind-ui-rust`（`SETTING_REPO` 可指定）。
+`Ctrl+Shift+]`。构建时需要兄弟仓库 `../wind-setting`（`SETTING_REPO` 可指定）。
 设置程序的文件对话框依赖 xdg-desktop-portal，弹不出时退 zenity 或 kdialog（包已 Recommends）。
 
 必须在 22.04 上构建：更新的发行版编出的产物带 GLIBC_2.38+ 符号和更新的 fcitx5 ABI，22.04 上加载不了。

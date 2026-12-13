@@ -119,20 +119,25 @@ async def run():
     uri = "fcitx://config/addon/windinput"
     backend, _ = await ctl.call_get_config(uri)
     assert backend.value["VoiceMode"].value == "桥接模式"
-    for mode in ("原生模式", "桥接模式"):
-        await ctl.call_set_config(uri, Variant("a{sv}", {"VoiceMode": Variant("s", mode)}))
-        if mode == "原生模式":
-            await unbound()
-    # 右 Alt 仍交给应用，长按才启动；松开后原框仅收到一次结果。
     key = context.ic.call_process_key_event
-    await key(0xFFEA, 108, 0, False, 0)
-    await asyncio.sleep(0.9)
-    await key(0xFFEA, 108, 8, True, 0)
-    async with asyncio.timeout(5):
-        while not context.commits:
-            await asyncio.sleep(0.05)
-    assert context.commits == ["清风语音"]
-    context.commits.clear()
+    # 原生模式可单独启用右 Alt，桥接模式仍跟随服务端快捷键。
+    for mode in ("原生模式", "桥接模式"):
+        native = mode == "原生模式"
+        await configure(0 if native else 0x77)
+        await ctl.call_set_config(uri, Variant("a{sv}", {
+            "VoiceMode": Variant("s", mode),
+            "NativeHold": Variant("s", "True" if native else "False"),
+        }))
+        if native:
+            await unbound()
+        await key(0xFFEA, 108, 0, False, 0)
+        await asyncio.sleep(0.9)
+        await key(0xFFEA, 108, 8, True, 0)
+        async with asyncio.timeout(5):
+            while not context.commits:
+                await asyncio.sleep(0.05)
+        assert context.commits == ["清风语音"]
+        context.commits.clear()
     await configure(0x78)
     await shortcut(f9=True)
     await configure(0)

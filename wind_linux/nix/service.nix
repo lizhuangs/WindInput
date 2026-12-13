@@ -11,6 +11,10 @@
 {
   lib,
   makeBinaryWrapper,
+  cmake,
+  pkg-config,
+  libopus,
+  pulseaudio,
   rustPlatform,
   fontconfig,
   version,
@@ -40,10 +44,13 @@ rustPlatform.buildRustPackage {
   # RUNPATH，但紧随的 stdenv `patchelf --shrink-rpath` 会把它当「未使用」条目剪掉（ELF 里没有
   # NEEDED 引用它），结果 dlopen 仍失败。改用 wrapper 注入 LD_LIBRARY_PATH，并让 buildInputs
   # 把 lib 输出带进闭包。
-  nativeBuildInputs = [ makeBinaryWrapper ];
-  buildInputs = [ (lib.getLib fontconfig) ];
+  nativeBuildInputs = [ makeBinaryWrapper cmake pkg-config ];
+  dontUseCmakeConfigure = true;
+  buildInputs = [ (lib.getLib fontconfig) libopus ];
 
   postInstall = ''
+    wrapProgram $out/lib/windinput/wind_input_voice \
+      --prefix PATH : ${lib.makeBinPath [ pulseaudio ]}
     wrapProgram $out/lib/windinput/wind_input \
       --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ (lib.getLib fontconfig) ]}
   '';
@@ -67,7 +74,7 @@ rustPlatform.buildRustPackage {
   '';
 
   # 只构建服务二进制；linux-host 关掉桌面渲染路径（外部宿主 = Fcitx5 addon）。
-  cargoBuildFlags = [ "-p" "wind_service" "-p" "wind_sync_host" ];
+  cargoBuildFlags = [ "-p" "wind_service" "-p" "wind_sync_host" "-p" "wind_input_voice" ];
   buildFeatures = [ "linux-host" ];
 
   # 单元测试需要词库数据与宿主环境，打包阶段不跑（CI 已有专门的测试门）。
@@ -82,6 +89,8 @@ rustPlatform.buildRustPackage {
     syncbin=$(find target -type f -name wind_input_sync -path '*/release/*' -print -quit)
     [ -n "$syncbin" ] || { echo "找不到 wind_input_sync 构建产物" >&2; exit 1; }
     install -Dm755 "$syncbin" $out/lib/windinput/wind_input_sync
+    voicebin=$(find target -type f -name wind_input_voice -path '*/release/*' -print -quit)
+    install -Dm755 "$voicebin" $out/lib/windinput/wind_input_voice
     ${lib.optionalString (data != null) ''
       cp -r ${data} $out/lib/windinput/data
     ''}

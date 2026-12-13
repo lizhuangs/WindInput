@@ -24,6 +24,7 @@ export PYTHONDONTWRITEBYTECODE=1
 unset WIND_INPUT_VOICE_KEY PYTHONOPTIMIZE
 unset DISPLAY WAYLAND_DISPLAY
 export WIND_INPUT_VOICE="$W/host" WIND_INPUT_SERVICE="$W/no-service"
+export WIND_INPUT_NATIVE_VOICE="$W/host"
 export WIND_SYNTHETIC_WAV="" TEST_TIMEOUT=25
 if [ "$#" -eq 1 ]; then
     printf '#!/bin/sh\nexec python3 "$REP/scripts/linux/voice_e2e.py" --fixture\n' >"$W/host"

@@ -50,10 +50,12 @@ class DesktopMotion;
 enum class VoiceMode { Native, Bridge };
 FCITX_CONFIG_ENUM_NAME(VoiceMode, "原生模式", "桥接模式");
 
-/// 后端由 Linux 宿主选择；启用状态和快捷键由清风服务下发。
+/// 清风服务下发快捷键，Linux 也可单独启用右 Alt 听写。
 FCITX_CONFIGURATION(WindConfig,
                     fcitx::Option<VoiceMode> voiceMode{this, "VoiceMode", "语音输入模式",
                         VoiceMode::Bridge};
+                    fcitx::Option<bool> nativeHold{this, "NativeHold",
+                        "单独启用原生模式右 Alt 听写（音频发送至豆包云端）", false};
                     fcitx::ExternalOption settings{this, "WindSetting", "清风输入法设置",
                                                    settingsPath()};);
 

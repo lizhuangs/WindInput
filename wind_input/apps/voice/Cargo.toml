@@ -1,0 +1,18 @@
+[package]
+name = "wind_input_voice"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+md-5 = "0.10"
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+prost = "0.13"
+opus = "0.3"
+tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }

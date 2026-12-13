@@ -160,7 +160,8 @@ void WindEngine::handleVoiceAlt(fcitx::KeyEvent& event)
     }
 
     auto* ic = event.inputContext();
-    if (altVoicePending_ || voiceWorker_.joinable() || !mode_.voiceShortcut()
+    const bool nativeHold = *config_.voiceMode == VoiceMode::Native && *config_.nativeHold;
+    if (altVoicePending_ || voiceWorker_.joinable() || (!mode_.voiceShortcut() && !nativeHold)
         || statesToModifiers(uint32_t(key.states())) != 0 || !editable(ic)
         || ic != focusedIC() || router_.hasComposition() || candidatesVisible_) {
         return;

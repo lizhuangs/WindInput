@@ -32,10 +32,11 @@ SHL="$WORK_DIR/shlibs"
 rm -rf "$SHL"; mkdir -p "$SHL/debian"
 printf 'Source: windinput\n\nPackage: windinput\nArchitecture: any\n' >"$SHL/debian/control"
 SHLIBS_DEPENDS="$(cd "$SHL" && dpkg-shlibdeps -O \
+    -e"$S/usr/lib/windinput/wind_input_voice" \
     -e"$S/usr/lib/windinput/wind_input" -e"$S/usr/lib/windinput/wind_setting" \
     -e"$(find "$S/usr/lib" -name libwindinput.so -path '*fcitx5*')" | sed -n 's/^shlibs:Depends=//p')"
 [[ -n "$SHLIBS_DEPENDS" ]] || { echo "dpkg-shlibdeps 没有算出依赖" >&2; exit 1; }
-EXTRA_DEPENDS="fcitx5 (>= 5.0.14), libfontconfig1, fonts-noto-cjk | fonts-wqy-microhei | fonts-wqy-zenhei, procps"
+EXTRA_DEPENDS="fcitx5 (>= 5.0.14), libfontconfig1, fonts-noto-cjk | fonts-wqy-microhei | fonts-wqy-zenhei, procps, pulseaudio-utils"
 
 mkdir -p "$S/DEBIAN"
 # 文件对话框：门户与 zenity 分开推荐。门户在、但没有文件选择后端时也弹不出来，rfd 那时不退
