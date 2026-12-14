@@ -192,16 +192,34 @@ async def run():
     assert not await key(0xFFEA, 108, 8, True, 0)
     assert not (work / "ready").exists()
     await hold_alt("外部听写", "草稿")
-    # Notepad-- 把内嵌草稿当成正文回报，预览会触发光标保护并取消听写。
+    # Notepad-- 首次回报的正文可能已含草稿，光标按字节计并截至字符数。
     await context.ic.call_focus_out()
-    context = await new_ctx(bus, manager, "Notepad--")
+    context = await new_ctx(bus, manager, "Notepad--", CAP_PREEDIT | (1 << 6))
     key = context.ic.call_process_key_event
-    await hold_alt("外部听写")
+    (work / "stream").touch()
+    assert not await key(0xFFEA, 108, 0, False, 0)
+    await wait_ready()
+    assert context.preedit == "草稿"
+    await context.ic.call_set_surrounding_text("中草稿abcdefg", 9, 9)
+    (work / "stream").unlink()
+    async with asyncio.timeout(3):
+        while context.preedit != "草稿文本":
+            await asyncio.sleep(0.05)
+    await context.ic.call_set_surrounding_text("中草稿文本abcdefg", 12, 12)
+    assert not context.commits
+    assert await key(0xFFEA, 108, 8, True, 0)
+    async with asyncio.timeout(3):
+        while not context.commits:
+            await asyncio.sleep(0.05)
+    assert context.commits == ["外部听写"] and not context.preedit
+    context.commits.clear()
     # Qt 长按 F8 会成对发送带 Repeat 的松键和按键，只有真正松开后再按才能结束。
     mods = STATE_CTRL | STATE_SHIFT
     repeat = 1 << 31
     assert await key(0xFFC5, 74, mods, False, 100)
     await wait_ready()
+    # 上轮清空预览后，编辑器直到新草稿出现才再次回报正文。
+    await context.ic.call_set_surrounding_text("中外部听写草稿abcdefg", 14, 14)
     for timestamp in (760, 800, 840):
         assert await key(0xFFC5, 74, mods | repeat, True, timestamp)
         assert await key(0xFFC5, 74, mods | repeat, False, timestamp)
@@ -220,7 +238,7 @@ async def run():
         assert not context.commits and not (work / "ready").exists()
     await configure(0, community=True, hold=True)
     await unbound()
-    await hold_alt("外部听写")
+    await hold_alt("外部听写", "草稿")
     # 长按尚未触发时关闭开关，已排队的定时器必须失效。
     await key(0xFFEA, 108, 0, False, 0)
     await configure(0, community=True)
@@ -281,6 +299,12 @@ if __name__ == "__main__":
         if external:
             print("partial 草稿", flush=True)
         (Path(os.environ["W"]) / "ready").touch()
+        stream = Path(os.environ["W"]) / "stream"
+        if external and stream.exists():
+            import time
+            while stream.exists():
+                time.sleep(0.02)
+            print("partial 草稿文本", flush=True)
         command = sys.stdin.readline()
         if command == "stop\n":
             if os.environ.get("WIND_VOICE_SESSION") == "/fixture/session":

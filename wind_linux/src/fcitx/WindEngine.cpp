@@ -277,8 +277,7 @@ bool isSwitchEvent(const fcitx::InputContextEvent& event)
 void WindEngine::setVoicePreview(const std::string& text)
 {
     auto* ic = voiceIC_.get();
-    // Notepad-- 会把预编辑串作为正文回报，触发光标变化保护。只提交最终文本。
-    if (!ic || ic->program() == "Notepad--" || !ic->capabilityFlags().test(fcitx::CapabilityFlag::Preedit)) {
+    if (!ic || !ic->capabilityFlags().test(fcitx::CapabilityFlag::Preedit)) {
         voicePreviewVisible_ = false;
         return;
     }

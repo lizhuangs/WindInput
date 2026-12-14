@@ -167,6 +167,7 @@ private:
     void refreshVoiceStandby();
     void watchVoiceStandby();
     void cancelVoice();
+    void clearVoicePreview();
     void setVoicePreview(const std::string& text);
     void voiceStatus(const char* message);
     void voiceError(const char* message);
@@ -215,7 +216,10 @@ private:
     std::thread voiceWorker_;
     std::atomic<VoiceRequest> voiceRequest_{VoiceRequest::Cancel};
     fcitx::TrackableObjectReference<fcitx::InputContext> voiceIC_;
-    std::optional<std::pair<unsigned, size_t>> voicePosition_;
+    using VoicePosition = std::pair<unsigned, size_t>;
+    std::optional<VoicePosition> voicePosition_;
+    std::optional<VoicePosition> voicePreviewPosition_;
+    std::optional<size_t> voicePreviewOffset_;
     std::unique_ptr<fcitx::HandlerTableEntry<fcitx::EventHandler>> voiceWatch_;
     std::unique_ptr<fcitx::EventSourceTime> voiceErrorTimer_;
     std::unique_ptr<fcitx::EventSourceTime> holdTimer_;

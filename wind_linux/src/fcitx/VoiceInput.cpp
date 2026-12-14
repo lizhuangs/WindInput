@@ -2,6 +2,7 @@
 #include "WindEngine.h"
 #include "KeyMap.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -162,12 +163,24 @@ void WindEngine::voiceStatus(const char* message)
     }
 }
 
+void WindEngine::clearVoicePreview()
+{
+    // Notepad-- 清除预览后可能不刷新周边文本，下一轮不能把残留草稿当正文。
+    auto* ic = voiceIC_.get();
+    if (ic && voicePreviewPosition_ && position(ic) == voicePreviewPosition_) {
+        ic->surroundingText().invalidate();
+    }
+    voicePreviewPosition_.reset();
+    voicePreviewOffset_.reset();
+    setVoicePreview({});
+}
+
 void WindEngine::voiceError(const char* message)
 {
     altVoiceActive_ = false;
     voiceRequest_ = VoiceRequest::Cancel;
     voiceReady_ = false;
-    setVoicePreview({});
+    clearVoicePreview();
     voiceStatus(message);
     voiceErrorTimer_ = instance_->eventLoop().addTimeEvent(
         CLOCK_MONOTONIC, fcitx::now(CLOCK_MONOTONIC) + 4000000, 0,
@@ -189,7 +202,7 @@ void WindEngine::cancelVoice()
     }
     if (voiceRequest_.exchange(VoiceRequest::Cancel) != VoiceRequest::Cancel || voiceIC_.get()) {
         voiceReady_ = false;
-        setVoicePreview({});
+        clearVoicePreview();
         voiceStatus("");
         voiceIC_.unwatch();
         voicePosition_.reset();
@@ -199,8 +212,46 @@ void WindEngine::cancelVoice()
 bool WindEngine::voiceTargetValid()
 {
     auto* ic = voiceIC_.get();
-    return ic && ic == focusedIC() && editable(ic) && !router_.hasComposition()
-        && !candidatesVisible_ && position(ic) == voicePosition_;
+    if (!ic || ic != focusedIC() || !editable(ic) || router_.hasComposition() || candidatesVisible_) {
+        return false;
+    }
+    const auto current = position(ic);
+    if (current == voicePosition_) {
+        return true;
+    }
+    if (!current || !voicePreviewVisible_ || ic->program() != "Notepad--") {
+        return false;
+    }
+    // 新预览发出后，编辑器可能仍在回报上一次已核对的草稿。
+    if (current == voicePreviewPosition_) {
+        return true;
+    }
+    const auto draft = ic->inputPanel().clientPreedit().toString();
+    if (draft.empty()) {
+        return false;
+    }
+    // Notepad-- 回报含草稿的正文，光标是 UTF-8 字节位置，上限为整段字符数。
+    const auto& text = ic->surroundingText().text();
+    const auto length = fcitx::utf8::length(text);
+    for (auto offset = text.find(draft); offset != std::string::npos; offset = text.find(draft, offset + 1)) {
+        if ((voicePreviewOffset_ && *voicePreviewOffset_ != offset)
+            || current->first != std::min(offset + draft.size(), length)) {
+            continue;
+        }
+        auto original = text;
+        original.erase(offset, draft.size());
+        const VoicePosition base{std::min(offset, length - fcitx::utf8::length(draft)),
+                                 std::hash<std::string>{}(original)};
+        if (voicePosition_ && *voicePosition_ != base) {
+            continue;
+        }
+        // 首次收到周边文本可能已是预览，此后只接受同一位置、同一正文。
+        voicePosition_ = base;
+        voicePreviewOffset_ = offset;
+        voicePreviewPosition_ = current;
+        return true;
+    }
+    return false;
 }
 
 void WindEngine::finishVoice(std::string text)
