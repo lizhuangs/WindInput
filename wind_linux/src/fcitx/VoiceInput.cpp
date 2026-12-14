@@ -331,9 +331,16 @@ bool WindEngine::voiceKey(fcitx::KeyEvent& event, int code)
     if (voiceRequest_ == VoiceRequest::Cancel && voiceIC_.get()) {
         cancelVoice();
     }
+    const bool finishHold = altVoiceActive_ && event.isRelease() && event.rawKey().sym() == FcitxKey_Alt_R;
     handleVoiceAlt(event);
+    if (finishHold) {
+        // 宿主收到单独的 Alt 松键会激活菜单，异步识别返回前编辑区就已失焦。
+        altHold_.reset();
+        return true;
+    }
     if (voiceHeld_ && voiceHeld_ == code) {
-        if (event.isRelease()) {
+        // Qt 自动重复时也发送松键，只有物理松键才能允许下次切换听写。
+        if (event.isRelease() && !event.rawKey().states().test(fcitx::KeyState::Repeat)) {
             voiceHeld_ = 0;
         }
         return true;

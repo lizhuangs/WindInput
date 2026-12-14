@@ -162,11 +162,13 @@ async def run():
 
     key = context.ic.call_process_key_event
 
-    async def hold_alt(expected):
-        await key(0xFFEA, 108, 0, False, 0)
+    async def hold_alt(expected, preview=""):
+        assert not await key(0xFFEA, 108, 0, False, 0)
         await wait_ready()
+        assert context.preedit == preview, context.preedit
         assert not context.commits
-        await key(0xFFEA, 108, 8, True, 0)
+        # Qt 菜单栏收到松键会移走焦点，导致最终结果被取消。
+        assert await key(0xFFEA, 108, 8, True, 0)
         async with asyncio.timeout(5):
             while not context.commits:
                 await asyncio.sleep(0.05)
@@ -179,7 +181,36 @@ async def run():
     await asyncio.sleep(0.55)
     await key(0xFFEA, 108, 8, True, 0)
     assert not context.commits and not (work / "ready").exists()
+    # 短按仍交给应用激活菜单。
+    assert not await key(0xFFEA, 108, 0, False, 0)
+    assert not await key(0xFFEA, 108, 8, True, 0)
+    # Alt+F 仍由应用处理，按住 Alt 也不再启动听写。
+    assert not await key(0xFFEA, 108, 0, False, 0)
+    assert not await key(ord("f"), 41, 8, False, 0)
+    assert not await key(ord("f"), 41, 8, True, 0)
+    await asyncio.sleep(0.55)
+    assert not await key(0xFFEA, 108, 8, True, 0)
+    assert not (work / "ready").exists()
+    await hold_alt("外部听写", "草稿")
+    # Notepad-- 把内嵌草稿当成正文回报，预览会触发光标保护并取消听写。
+    await context.ic.call_focus_out()
+    context = await new_ctx(bus, manager, "Notepad--")
+    key = context.ic.call_process_key_event
     await hold_alt("外部听写")
+    # Qt 长按 F8 会成对发送带 Repeat 的松键和按键，只有真正松开后再按才能结束。
+    mods = STATE_CTRL | STATE_SHIFT
+    repeat = 1 << 31
+    assert await key(0xFFC5, 74, mods, False, 100)
+    await wait_ready()
+    for timestamp in (760, 800, 840):
+        assert await key(0xFFC5, 74, mods | repeat, True, timestamp)
+        assert await key(0xFFC5, 74, mods | repeat, False, timestamp)
+    assert await key(0xFFC5, 74, mods, True, 870)
+    await asyncio.sleep(0.3)
+    assert not context.commits and not (work / "ready").exists()
+    await shortcut()
+    assert context.commits == ["外部听写"]
+    context.commits.clear()
     # 无服务快捷键时，只有显式选择独立宿主并开启长按才可启动。
     for options in (dict(community=True), dict(native=True, hold=True), dict(hold=True)):
         await configure(0, **options)
@@ -247,6 +278,8 @@ if __name__ == "__main__":
     if sys.argv[1:] in (["--native-fixture"], ["--external-fixture"]):
         external = sys.argv[1] == "--external-fixture"
         print("ready", flush=True)
+        if external:
+            print("partial 草稿", flush=True)
         (Path(os.environ["W"]) / "ready").touch()
         command = sys.stdin.readline()
         if command == "stop\n":
