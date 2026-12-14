@@ -43,9 +43,9 @@ sudo apt install ./windinput_*.deb     # 会带上 fcitx5 及 GTK/Qt 前端
 
 升级只需 `fcitx5 -rd`（或重新登录）。
 
-语音输入可在 Fcitx5 清风配置中选择「社区豆包桥接」，勾选「单独启用社区豆包桥接右 Alt 听写」。
+在「清风设置 → 按键 → 语音输入」选择「原生模式」，启用语音输入并绑定快捷键，或勾选「原生模式下单独启用右 Alt 听写」。
 长按右 Alt 看到「正在听写」后说话，松开上屏，Esc 取消。录音通过非官方协议发送到豆包云端。
-社区豆包桥接首次使用自动注册设备。清风原生模式需指定会话文件，桥接模式需准备 Wine 和本地豆包 1.1.3.7。需要可用的 PulseAudio 或 PipeWire Pulse 音源。
+原生模式首次使用自动注册设备，无需会话文件。桥接模式需准备 Wine 和本地豆包 1.1.3.7。需要可用的 PulseAudio 或 PipeWire Pulse 音源。
 
 包里带图形设置程序（`/usr/lib/windinput/wind_setting`）：应用菜单「清风输入法设置」，或输入时按
 `Ctrl+Shift+]`。构建时需要兄弟仓库 `../wind-setting`（`SETTING_REPO` 可指定）。

@@ -117,7 +117,7 @@ fn attach_parent_console() {
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(windows)]
 mod voice_native;
 
 #[cfg(target_os = "linux")]
@@ -130,7 +130,14 @@ fn main() {
     // 听写子进程不启动服务或日志系统，避免网络调试日志记录请求头。
     #[cfg(any(windows, target_os = "linux"))]
     if cli_args.get(1).is_some_and(|arg| arg == "--voice-native") {
+        #[cfg(windows)]
         std::process::exit(i32::from(!voice_native::run(&cli_args[2..])));
+        // 旧 Fcitx5 插件仍可能传入此参数，不能误启动服务。
+        #[cfg(target_os = "linux")]
+        {
+            eprintln!("Linux 原生听写已移至 wind_input_voice，请更新 Fcitx5 插件");
+            std::process::exit(2);
+        }
     }
     // 由 relaunch_self 在重启路径下附加，标记「此次启动是手动重启后的新进程」而非
     // 开机首启/CLI 离线启动——service-ready 后据此决定是否弹「服务已重启」提示。

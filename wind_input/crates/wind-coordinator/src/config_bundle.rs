@@ -336,15 +336,8 @@ impl ConfigBundle {
         let voice_flags = 0x0800_0000
             | 0x0080_0000
             | match config.keys.voice_mode.as_str() {
+                "native" if config.keys.voice_community_alt => 0x0400_0000 | 0x0100_0000,
                 "native" => 0x0400_0000,
-                "community" => {
-                    0x0200_0000
-                        | if config.keys.voice_community_alt {
-                            0x0100_0000
-                        } else {
-                            0
-                        }
-                }
                 _ => 0,
             };
         compiled_hotkeys.key_down.retain_mut(|entry| {

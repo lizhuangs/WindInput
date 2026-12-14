@@ -4989,13 +4989,13 @@ pub struct KeysConfig {
     /// 允许当前输入法启动豆包听写。
     #[serde(default)]
     pub voice_enabled: bool,
-    /// bridge 通过豆包输入法听写，native 使用授权会话，community 使用 Linux 社区桥接。
+    /// bridge 通过豆包输入法听写，native 使用平台原生实现。Linux 兼容旧值 community。
     #[serde(default = "default_voice_mode")]
     pub voice_mode: String,
-    /// Linux 原生听写会话文件绝对路径，留空沿用环境变量。
+    /// 兼容旧配置的会话文件路径，Linux 原生听写不再读取。
     #[serde(default)]
     pub voice_native_session: String,
-    /// 社区桥接下即使未绑定听写快捷键也允许右 Alt 听写。
+    /// Linux 原生模式下，即使未绑定听写快捷键也允许右 Alt 听写。
     #[serde(default)]
     pub voice_community_alt: bool,
     /// 智能整理偏好，仅支持该能力的后端可启用。
@@ -8412,6 +8412,9 @@ impl Config {
     pub fn normalize(&mut self) {
         if self.ui.candidate.per_page == 0 {
             self.ui.candidate.per_page = default_per_page();
+        }
+        if cfg!(target_os = "linux") && self.keys.voice_mode == "community" {
+            self.keys.voice_mode = "native".into();
         }
         self.migrate_quick_mix_pinyin_member();
         self.migrate_quick_input_legacy_member();

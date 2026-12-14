@@ -41,34 +41,25 @@ public:
         return pid > 0;
     }
 
-    bool launch(const std::string& path, VoiceMode mode, const std::string& sessionFile,
-                bool standby = false)
+    bool launch(const std::string& path, VoiceMode mode, bool standby = false)
     {
         if (path.empty() || path.front() != '/' || path.find('\0') != std::string::npos) {
             return false;
         }
-        // 预览协议只向本次社区子进程声明，不能被桌面环境误开启。
+        // 预览协议只向本次原生子进程声明，不能被桌面环境误开启。
         std::vector<char*> env;
-        std::string entry;
-        if (mode == VoiceMode::Native && !sessionFile.empty()) {
-            if (sessionFile.front() != '/' || sessionFile.find('\0') != std::string::npos) {
-                return false;
-            }
-            entry = "WIND_VOICE_SESSION=" + sessionFile;
-        }
         for (auto item = environ; *item; ++item) {
             const std::string_view key(*item);
             if (key.find("WIND_VOICE_PREVIEW=") != 0
-                && (entry.empty() || key.find("WIND_VOICE_SESSION=") != 0)) {
+                && key.find("WIND_VOICE_SESSION=") != 0
+                && key.find("WIND_VOICE_SESSION_PROVIDER=") != 0
+                && key.find("WIND_VOICE_AUTO_GUEST=") != 0) {
                 env.push_back(*item);
             }
         }
         char preview[] = "WIND_VOICE_PREVIEW=1";
-        if (mode == VoiceMode::Community) {
+        if (mode == VoiceMode::Native) {
             env.push_back(preview);
-        }
-        if (!entry.empty()) {
-            env.push_back(entry.data());
         }
         env.push_back(nullptr);
         int pair[2];
@@ -82,10 +73,8 @@ public:
             close(child);
             return false;
         }
-        char native[] = "--voice-native";
         char warm[] = "--standby";
-        char* args[] = {const_cast<char*>(path.c_str()),
-                        mode == VoiceMode::Native ? native : standby ? warm : nullptr, nullptr};
+        char* args[] = {const_cast<char*>(path.c_str()), standby ? warm : nullptr, nullptr};
         pid_t id = -1;
         posix_spawnattr_t attr;
         if (posix_spawnattr_init(&attr) != 0) {
@@ -143,7 +132,7 @@ private:
 VoiceStandby prepareVoice(const std::string& helper)
 {
     auto child = std::make_shared<VoiceHelper>();
-    return child->launch(helper, VoiceMode::Bridge, {}, true) ? child : nullptr;
+    return child->launch(helper, VoiceMode::Bridge, true) ? child : nullptr;
 }
 
 bool voiceRunning(const VoiceStandby& standby)
@@ -153,7 +142,7 @@ bool voiceRunning(const VoiceStandby& standby)
 
 std::string runVoice(const std::string& helper, const std::atomic<VoiceRequest>& request,
                      const std::function<void()>& ready, VoiceTimeouts timeouts, VoiceMode mode,
-                     const std::string& sessionFile, const std::function<void(std::string)>& preview,
+                     const std::function<void(std::string)>& preview,
                      VoiceStandby* standby)
 {
     VoiceStandby warm;
@@ -167,7 +156,7 @@ std::string runVoice(const std::string& helper, const std::atomic<VoiceRequest>&
         warm = prepareVoice(helper);
     }
     VoiceHelper single;
-    if (!warm && !single.launch(helper, mode, sessionFile)) {
+    if (!warm && !single.launch(helper, mode)) {
         return {};
     }
     auto& child = warm ? *warm : single;
@@ -183,7 +172,7 @@ std::string runVoice(const std::string& helper, const std::atomic<VoiceRequest>&
                 state = State::Listening;
                 deadline = Clock::now() + timeouts.recording;
                 ready();
-            } else if (state != State::Starting && mode == VoiceMode::Community
+            } else if (state != State::Starting && mode == VoiceMode::Native
                        && reply.compare(0, 8, "partial ") == 0) {
                 if (preview && request.load() == VoiceRequest::Listen) {
                     preview(reply.substr(8));
@@ -206,7 +195,7 @@ std::string runVoice(const std::string& helper, const std::atomic<VoiceRequest>&
         if (state == State::Starting) {
             return reply.size() <= 5 && matches("ready");
         }
-        return (mode == VoiceMode::Community && matches("partial "))
+        return (mode == VoiceMode::Native && matches("partial "))
             || (state == State::Finishing && matches("final "));
     };
     while (Clock::now() < deadline) {
@@ -246,7 +235,7 @@ std::string runVoice(const std::string& helper, const std::atomic<VoiceRequest>&
             // 旧版拒绝 --standby 后直接退出。仅在未发 start 且未收到任何帧时回退。
             if (len == 0 && child.pending.empty()) {
                 warm.reset();
-                return runVoice(helper, request, ready, timeouts, mode, sessionFile, preview);
+                return runVoice(helper, request, ready, timeouts, mode, preview);
             }
             if (len <= 0 || armed.find(child.pending.append(bytes, len)) != 0) {
                 break;

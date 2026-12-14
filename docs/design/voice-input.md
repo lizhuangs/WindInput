@@ -1,10 +1,10 @@
 # WindInput 语音输入设计（Linux 优先）
 
-状态为可选开发版。[模式与配置](../../scripts/voice/README.md)和[验收记录](voice-integration-log.md)区分本地验证与联网验证。默认桥接使用 Windows 豆包输入法或 [Linux Wine 宿主](../../scripts/voice/LINUX.md)。实验性原生模式由清风服务以 `--voice-native` 独立子进程采音，`wind-voice-asr` 处理豆包输入法协议。两个前端各自校验原输入位置。百度 6.2.1.16 留作独立研究项。
+状态为可选开发版。[模式与配置](../../scripts/voice/README.md)和[验收记录](voice-integration-log.md)区分本地验证与联网验证。默认桥接使用 Windows 豆包输入法或 [Linux Wine 宿主](../../scripts/voice/LINUX.md)。Windows 实验性原生模式由清风服务以 `--voice-native` 独立子进程采音，`wind-voice-asr` 处理豆包输入法协议。两个前端各自校验原输入位置。百度 6.2.1.16 留作独立研究项。
 
-Windows 和 Linux 内置原生模式共用 `wind-voice-asr` 的 `VoiceStream`。平台层负责设备采集、焦点和停止，识别层负责 20 毫秒分帧、Opus 编码、WebSocket 双向收发和确认文字合并。录音时已经发送音频。停止后只交付一次最终结果，取消会丢弃尚未发送的队列并阻止上屏。桥接和独立外部宿主不经过此核心。
+Windows 原生模式使用 `wind-voice-asr` 的 `VoiceStream`。平台层负责设备采集、焦点和停止，识别层负责 20 毫秒分帧、Opus 编码、WebSocket 双向收发和确认文字合并。录音时已经发送音频。停止后只交付一次最终结果，取消会丢弃尚未发送的队列并阻止上屏。桥接和独立外部宿主不经过此核心。
 
-Deepin 上另有一条已验证的[社区语音适配路径](doubao-linux-asr.md)，文档记录其云端协议、验证范围及接入清风单次听写宿主的方案。
+Linux 原生模式统一使用 [Rust 听写程序](doubao-linux-asr.md)，由 Fcitx5 直接启动 `wind_input_voice`。旧的 `community` 和 `native` 都使用此路径，支持实时预览。
 
 ## 1. 接口证据与边界
 

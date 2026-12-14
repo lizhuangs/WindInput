@@ -2,7 +2,7 @@
 //! （reload_user_config 走磁盘 IO 不在此测；这里测其核心——从配置重建派生状态。）
 use super::*;
 
-/// 未绑定快捷键也必须传递独立右 Alt；切换模式不能沿用社区标记。
+/// 原生模式和旧社区配置共用独立右 Alt；切回桥接时清除原生标记。
 #[cfg(all(target_os = "linux", feature = "desktop-ui"))]
 #[test]
 fn voice_backend_survives_unbound_shortcut() {
@@ -17,14 +17,19 @@ fn voice_backend_survives_unbound_shortcut() {
     };
     let mut cfg = Config::default();
     assert_eq!(flags(&cfg), [0x0880_0000]);
-    cfg.keys.voice_mode = "community".into();
-    cfg.keys.voice_community_alt = true;
-    assert_eq!(flags(&cfg), [0x0b80_0000]);
-    cfg.keys.voice_enabled = true;
     let key = hotkey::parse_voice_hotkey(&cfg.keys.voice_input).unwrap();
-    assert_eq!(flags(&cfg), [0x0b80_0000 | key]);
-    cfg.keys.voice_mode = "native".into();
-    assert_eq!(flags(&cfg), [0x0c80_0000 | key]);
+    for mode in ["native", "community"] {
+        cfg.keys.voice_mode = mode.into();
+        cfg.keys.voice_enabled = false;
+        cfg.keys.voice_community_alt = false;
+        assert_eq!(flags(&cfg), [0x0c80_0000]);
+        cfg.keys.voice_community_alt = true;
+        assert_eq!(flags(&cfg), [0x0d80_0000]);
+        cfg.keys.voice_enabled = true;
+        assert_eq!(flags(&cfg), [0x0d80_0000 | key]);
+        cfg.keys.voice_mode = "bridge".into();
+        assert_eq!(flags(&cfg), [0x0880_0000 | key]);
+    }
 }
 
 /// 方案级 `[session_actions]` 的键**必须**进 TSF 转发表。

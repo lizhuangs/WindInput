@@ -30,13 +30,13 @@ bool ensureIconDirs(const std::string& root);
 struct VoiceBinding {
     uint32_t shortcut = 0;
     VoiceMode mode = VoiceMode::Bridge;
-    bool communityAlt = false;
+    bool nativeAlt = false;
     bool managed = true;
 
     bool operator!=(const VoiceBinding& other) const
     {
         return shortcut != other.shortcut || mode != other.mode
-            || communityAlt != other.communityAlt || managed != other.managed;
+            || nativeAlt != other.nativeAlt || managed != other.managed;
     }
 };
 

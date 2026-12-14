@@ -43,14 +43,12 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }
 
-[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
-wind-voice-asr = { path = "../../crates/wind-voice-asr" }
-
 [target.'cfg(target_os = "linux")'.dependencies]
 # 单例（flock）
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
+wind-voice-asr = { path = "../../crates/wind-voice-asr" }
 windows = { workspace = true, features = ["Win32_Media_Audio"] }
 
 [dev-dependencies]

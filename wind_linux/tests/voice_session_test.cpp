@@ -82,7 +82,7 @@ static int mock(const std::string& mode)
         }
         return 0;
     }
-    if (preview) {
+    if (bool(preview) != (mode == "native")) {
         return 3;
     }
     if (mode == "silent") {
@@ -124,11 +124,7 @@ int main(int argc, char** argv)
         if (argc == 2 && std::string(argv[1]) == "--standby") {
             return standbyMock(mode);
         }
-        if (std::string(mode) == "native") {
-            if (argc != 2 || std::string(argv[1]) != "--voice-native") {
-                return 3;
-            }
-        } else if (argc != 1) {
+        if (argc != 1) {
             return 3;
         }
         return mock(mode);
@@ -146,7 +142,7 @@ int main(int argc, char** argv)
         return result;
     };
 
-    testharness::g_case = "只有社区听写接受可替换快照，取消或协议错误不得提交";
+    testharness::g_case = "只有原生听写接受可替换快照，取消或协议错误不得提交";
     setenv("WIND_VOICE_PREVIEW", "inherited", 1);
     std::vector<std::string> previews;
     auto stream = [&](const char* mode, VoiceRequest action) {
@@ -155,7 +151,7 @@ int main(int argc, char** argv)
         request = VoiceRequest::Listen;
         bool ready = false;
         return runVoice("/proc/self/exe", request, [&] { ready = true; },
-                        {300ms, 500ms, 200ms}, VoiceMode::Community, {}, [&](std::string text) {
+                        {300ms, 500ms, 200ms}, VoiceMode::Native, [&](std::string text) {
                             CHECK(ready);
                             previews.push_back(text);
                             if (previews.size() == 2) {
@@ -196,7 +192,7 @@ int main(int argc, char** argv)
     auto dictate = [&](VoiceRequest action = VoiceRequest::Stop) {
         request = VoiceRequest::Listen;
         return runVoice("/proc/self/exe", request, [&] { request = action; },
-                        {300ms, 100ms, 200ms}, VoiceMode::Bridge, {}, {}, &standby);
+                        {300ms, 100ms, 200ms}, VoiceMode::Bridge, {}, &standby);
     };
     CHECK(dictate() == "清风1");
     CHECK(dictate() == "清风2");

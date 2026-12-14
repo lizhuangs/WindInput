@@ -1,5 +1,24 @@
 use super::*;
 
+/// Linux 设置页只回显原生模式，其他平台不能把旧 Linux 配置激活为本地听写。
+#[test]
+fn normalize_legacy_community_voice_mode() {
+    let mut cfg = Config::from_toml_value(
+        "[keys]\nvoice_mode = 'community'\nvoice_community_alt = true"
+            .parse()
+            .unwrap(),
+    )
+    .unwrap();
+    cfg.normalize();
+    let expected = if cfg!(target_os = "linux") {
+        "native"
+    } else {
+        "community"
+    };
+    assert_eq!(cfg.to_json_value().unwrap()["keys"]["voice_mode"], expected);
+    assert!(cfg.keys.voice_community_alt);
+}
+
 /// 语法模型的平台覆盖只在取用时挑：桌面看基线（默认关），移动端看 [mobile.grammar]
 /// （默认开随包小模型），且挑的时候不改动 Config 本身。
 #[test]

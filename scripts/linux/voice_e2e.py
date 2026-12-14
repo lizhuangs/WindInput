@@ -58,7 +58,7 @@ async def run():
         lambda reader, writer: connected.set_result(writer), path=sock)
     from e2e_client import (
         CAP_PASSWORD, CAP_PREEDIT, IM_IFACE, IM_PATH, SERVICE, STATE_CTRL, STATE_SHIFT,
-        MessageBus, new_ctx,
+        MessageBus, kimpanel_watch, new_ctx,
     )
     bus = await MessageBus().connect()
     intro = await bus.introspect(SERVICE, IM_PATH)
@@ -109,6 +109,17 @@ async def run():
         await asyncio.sleep(0.1)
 
     await configure(0x77, native=True)
+    # 原生宿主在就绪前退出时，按住右 Alt 能看到启动失败提示。
+    panel = await kimpanel_watch(bus)
+    (work / "native-unavailable").touch()
+    key = context.ic.call_process_key_event
+    assert not await key(0xFFEA, 108, 0, False, 0)
+    async with asyncio.timeout(4):
+        while not any("原生听写启动失败" in text for text in panel.panel_texts):
+            await asyncio.sleep(0.05)
+    assert not context.commits and not (work / "ready").exists()
+    await key(0xFFEA, 108, 8, True, 0)
+    (work / "native-unavailable").unlink()
     await shortcut(True)
     await wait_ready()
     assert not context.commits
@@ -116,7 +127,7 @@ async def run():
     async with asyncio.timeout(3):
         while not context.commits:
             await asyncio.sleep(0.1)
-    assert context.commits == ["清风原生"]
+    assert context.commits == ["外部听写"]
     context.commits.clear()
     # 同一快捷键切回桥接模式，必须撤销进行中的原生会话。
     await shortcut()
@@ -126,6 +137,7 @@ async def run():
         while not (work / "native-cancelled").exists():
             await asyncio.sleep(0.05)
     assert not context.commits
+    (work / "native-cancelled").unlink()
     if not Path(os.environ["WIND_INPUT_VOICE"]).is_file():
         await unbound()
         print("voice_native_e2e=passed")
@@ -154,7 +166,7 @@ async def run():
     uri = "fcitx://config/addon/windinput"
     _, desc = await ctl.call_get_config(uri)
     assert [opt[0] for opt in desc[0][1]] == ["WindSetting"]
-    # 旧配置对旧服务仍有效，但不能覆盖新服务的模式、会话或独立长按。
+    # 旧配置对旧服务仍有效，但不能覆盖新服务的模式或独立长按。
     legacy = Path(os.environ["FCITX_CONFIG_HOME"]) / "conf/windinput.conf"
     legacy.parent.mkdir(exist_ok=True)
     legacy.write_text("VoiceMode=清风原生模式\nVoiceSessionFile=/fixture/session\nNativeHold=True\n")
@@ -230,13 +242,13 @@ async def run():
     assert context.commits == ["外部听写"]
     context.commits.clear()
     # 无服务快捷键时，只有显式选择独立宿主并开启长按才可启动。
-    for options in (dict(community=True), dict(native=True, hold=True), dict(hold=True)):
+    for options in (dict(community=True), dict(native=True), dict(hold=True)):
         await configure(0, **options)
         await key(0xFFEA, 108, 0, False, 0)
         await asyncio.sleep(0.55)
         await key(0xFFEA, 108, 8, True, 0)
         assert not context.commits and not (work / "ready").exists()
-    await configure(0, community=True, hold=True)
+    await configure(0, native=True, hold=True)
     await unbound()
     await hold_alt("外部听写", "草稿")
     # 长按尚未触发时关闭开关，已排队的定时器必须失效。
@@ -252,7 +264,7 @@ async def run():
     await key(0xFFEA, 108, 8, True, 0)
     async with asyncio.timeout(3):
         # 收到取消时宿主仍在运行，等插件回收该进程后再模拟下一次长按。
-        cancelled = work / "external-cancelled"
+        cancelled = work / "native-cancelled"
         while not cancelled.exists() or not cancelled.stat().st_size:
             await asyncio.sleep(0.05)
         while Path(f"/proc/{int(cancelled.read_text())}").exists():
@@ -260,11 +272,11 @@ async def run():
     assert not context.commits
     await hold_alt("清风语音")
     await configure(0x77, native=True)
-    await hold_alt("清风原生")
+    await hold_alt("外部听写", "草稿")
     await configure(0x77)
     await hold_alt("清风语音")
     await configure(0x77, managed=False)
-    await hold_alt("指定会话")
+    await hold_alt("外部听写", "草稿")
     await configure(0x78)
     await shortcut(f9=True)
     await configure(0)
@@ -293,27 +305,25 @@ async def run():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] in (["--native-fixture"], ["--external-fixture"]):
-        external = sys.argv[1] == "--external-fixture"
+    if sys.argv[1:] == ["--native-fixture"]:
+        assert os.environ.get("WIND_VOICE_PREVIEW") == "1"
+        assert "WIND_VOICE_SESSION" not in os.environ
+        if (Path(os.environ["W"]) / "native-unavailable").exists():
+            sys.exit(1)
         print("ready", flush=True)
-        if external:
-            print("partial 草稿", flush=True)
+        print("partial 草稿", flush=True)
         (Path(os.environ["W"]) / "ready").touch()
         stream = Path(os.environ["W"]) / "stream"
-        if external and stream.exists():
+        if stream.exists():
             import time
             while stream.exists():
                 time.sleep(0.02)
             print("partial 草稿文本", flush=True)
         command = sys.stdin.readline()
         if command == "stop\n":
-            if os.environ.get("WIND_VOICE_SESSION") == "/fixture/session":
-                assert not external
-                sys.stdout.write("final 指定会话")
-            else:
-                sys.stdout.write("final 外部听写" if external else "final 清风原生")
+            sys.stdout.write("final 外部听写")
         elif command == "cancel\n":
-            marker = Path(os.environ["W"]) / ("external-cancelled" if external else "native-cancelled")
+            marker = Path(os.environ["W"]) / "native-cancelled"
             marker.write_text(str(os.getpid()))
     elif sys.argv[1:] == ["--fixture"]:
         work = Path(os.environ["W"])

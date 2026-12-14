@@ -28,17 +28,12 @@ pub(super) fn migrate() -> anyhow::Result<()> {
     let file = root.join("conf/windinput.conf");
     if file.try_exists()? {
         let old = std::fs::read_to_string(file)?;
-        let (mode, session, hold) = legacy(&old);
+        let (mode, hold) = legacy(&old);
         let cfg = Config::load(Config::data_dir().as_deref())?;
         if let Some(mode) = mode
             && cfg.keys.voice_mode != mode
         {
             Config::set_user_string(&["keys", "voice_mode"], mode)?;
-        }
-        if let Some(session) = session
-            && cfg.keys.voice_native_session != session
-        {
-            Config::set_user_string(&["keys", "voice_native_session"], session)?;
         }
         if let Some(hold) = hold
             && cfg.keys.voice_community_alt != hold
@@ -51,10 +46,9 @@ pub(super) fn migrate() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn legacy(ini: &str) -> (Option<&str>, Option<&str>, Option<bool>) {
+fn legacy(ini: &str) -> (Option<&str>, Option<bool>) {
     let mut mode = None;
     let mut native = None;
-    let mut session = None;
     let mut hold = None;
     for line in ini
         .lines()
@@ -68,22 +62,18 @@ fn legacy(ini: &str) -> (Option<&str>, Option<&str>, Option<bool>) {
         match key.trim() {
             "VoiceMode" => mode = Some(value),
             "NativeVoice" => native = Some(value),
-            "VoiceSessionFile" if std::path::Path::new(value).is_absolute() => {
-                session = Some(value)
-            }
             "NativeHold" if matches!(value, "True" | "False") => hold = Some(value == "True"),
             _ => {}
         }
     }
     let backend = match (mode, native) {
-        (Some("原生模式" | "社区豆包桥接"), _) | (None, Some("True")) => {
-            Some("community")
+        (Some("原生模式" | "社区豆包桥接" | "清风原生模式"), _) | (None, Some("True")) => {
+            Some("native")
         }
-        (Some("清风原生模式"), _) => Some("native"),
         (Some("桥接模式"), _) | (None, Some("False")) => Some("bridge"),
         _ => None,
     };
-    (backend, session, hold)
+    (backend, hold)
 }
 
 #[cfg(test)]

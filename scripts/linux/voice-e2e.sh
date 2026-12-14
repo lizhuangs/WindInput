@@ -24,16 +24,15 @@ export PYTHONDONTWRITEBYTECODE=1
 unset WIND_INPUT_VOICE_KEY WIND_VOICE_SESSION WIND_VOICE_SESSION_PROVIDER WIND_VOICE_AUTO_GUEST PYTHONOPTIMIZE
 unset DISPLAY WAYLAND_DISPLAY
 export WIND_INPUT_SERVICE="$W/no-service" WIND_INPUT_NATIVE_VOICE="$W/external"
-export WIND_SYNTHETIC_WAV="" TEST_TIMEOUT=25
+export WIND_SYNTHETIC_WAV="" TEST_TIMEOUT=40
 if [ "$#" -eq 1 ] || { [ "$#" -eq 2 ] && [ "$2" = "--native-only" ]; }; then
     # 模拟旧版环境变量和残留脚本，必须改用同目录下的新宿主。
     export WIND_INPUT_VOICE="$W/linux_voice.py"
+    export WIND_VOICE_SESSION=offline-fixture
     ln -s /bin/false "$WIND_INPUT_VOICE"
     printf '#!/bin/sh\nexec python3 "$REP/scripts/linux/voice_e2e.py" --fixture\n' >"$W/wind_input_voice_bridge"
-    export WIND_INPUT_SERVICE="$W/service" WIND_VOICE_SESSION=offline-fixture
-    printf '#!/bin/sh\n[ "$#" -eq 1 ] && [ "$1" = "--voice-native" ] || exit 1\nexec python3 "$REP/scripts/linux/voice_e2e.py" --native-fixture\n' >"$W/service"
-    printf '#!/bin/sh\n[ "$#" -eq 0 ] || exit 1\nexec python3 "$REP/scripts/linux/voice_e2e.py" --external-fixture\n' >"$W/external"
-    chmod 700 "$W/service" "$W/external" "$W/wind_input_voice_bridge"
+    printf '#!/bin/sh\n[ "$#" -eq 0 ] || exit 1\nexec python3 "$REP/scripts/linux/voice_e2e.py" --native-fixture\n' >"$W/external"
+    chmod 700 "$W/external" "$W/wind_input_voice_bridge"
     if [ "$#" -eq 2 ]; then export WIND_INPUT_VOICE="$W/absent"; fi
 elif [ "$#" -eq 3 ] && [ "$2" = "--allow-online-synthetic" ] && [ "$$" -eq 1 ]; then
     export WIND_SYNTHETIC_WAV="$(realpath "$3")" TEST_TIMEOUT=120

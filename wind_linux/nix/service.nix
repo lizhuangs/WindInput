@@ -46,7 +46,6 @@ rustPlatform.buildRustPackage {
   # 把 lib 输出带进闭包。
   nativeBuildInputs = [ makeBinaryWrapper cmake pkg-config ];
   dontUseCmakeConfigure = true;
-  env.WIND_PAREC = "${lib.getBin pulseaudio}/bin/parec";
   buildInputs = [ (lib.getLib fontconfig) libopus ];
 
   postInstall = ''

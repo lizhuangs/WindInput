@@ -90,9 +90,10 @@ std::optional<ModeStatus> modeStatusOf(const Frame& frame)
                         }
                         m.voice->managed = managed;
                         m.voice->shortcut = hash & shortcutMask;
-                        m.voice->mode = (hash & nativeFlag) ? VoiceMode::Native
-                            : (hash & communityFlag) ? VoiceMode::Community : VoiceMode::Bridge;
-                        m.voice->communityAlt = (hash & communityFlag) && (hash & altFlag);
+                        // 旧服务下发的社区模式沿用同一原生宿主。
+                        const bool native = hash & (nativeFlag | communityFlag);
+                        m.voice->mode = native ? VoiceMode::Native : VoiceMode::Bridge;
+                        m.voice->nativeAlt = native && (hash & altFlag);
                         break;
                     }
                 }

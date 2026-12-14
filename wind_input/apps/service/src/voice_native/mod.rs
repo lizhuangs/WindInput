@@ -1,10 +1,6 @@
 //! 独立听写子进程。授权后流式发送音频，仅在宿主明确停止后交付最终文字。
-#[cfg(target_os = "linux")]
-mod linux;
-#[cfg(windows)]
 mod win;
 
-#[cfg(windows)]
 const MAX_PCM: usize = 16_000 * 2 * 60;
 
 pub(super) fn run(args: &[String]) -> bool {
@@ -22,7 +18,6 @@ pub(super) fn run(args: &[String]) -> bool {
             ),
             _ => return false,
         };
-        #[cfg(windows)]
         super::attach_parent_console();
         return match result {
             Ok(()) => {
@@ -35,12 +30,5 @@ pub(super) fn run(args: &[String]) -> bool {
             }
         };
     }
-    #[cfg(windows)]
-    {
-        win::run(args)
-    }
-    #[cfg(target_os = "linux")]
-    {
-        args.is_empty() && linux::run().is_some()
-    }
+    win::run(args)
 }

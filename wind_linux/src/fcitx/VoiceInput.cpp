@@ -34,15 +34,15 @@ bool editable(fcitx::InputContext* ic)
         && (!st.isValid() || st.cursor() == st.anchor());
 }
 
-std::string voiceProgram(bool community)
+std::string voiceProgram(bool native)
 {
-    const char* helper = std::getenv(community ? "WIND_INPUT_NATIVE_VOICE" : "WIND_INPUT_VOICE");
+    const char* helper = std::getenv(native ? "WIND_INPUT_NATIVE_VOICE" : "WIND_INPUT_VOICE");
     if (!helper || !*helper) {
-        helper = community ? WIND_NATIVE_VOICE : WIND_DOUBAO_VOICE;
+        helper = native ? WIND_NATIVE_VOICE : WIND_DOUBAO_VOICE;
     }
     // 旧开发包将脚本绝对路径写入环境变量。升级后只查找同目录的新程序。
     std::filesystem::path program(helper);
-    if (!community && program.filename() == "linux_voice.py") {
+    if (!native && program.filename() == "linux_voice.py") {
         program.replace_filename("wind_input_voice_bridge");
     }
     return program.is_absolute() && access(program.c_str(), X_OK) == 0 ? program.string() : "";
@@ -57,32 +57,27 @@ void WindEngine::reloadConfig()
     fcitx::readAsIni(raw, "conf/windinput.conf");
     std::optional<VoiceMode> legacy;
     if (auto mode = raw.get("VoiceMode")) {
-        if (mode->value() == "原生模式" || mode->value() == "社区豆包桥接") {
-            legacy = VoiceMode::Community;
-        } else if (mode->value() == "清风原生模式") {
+        if (mode->value() == "原生模式" || mode->value() == "社区豆包桥接"
+            || mode->value() == "清风原生模式") {
             legacy = VoiceMode::Native;
         } else if (mode->value() == "桥接模式") {
             legacy = VoiceMode::Bridge;
         }
     } else if (auto native = raw.get("NativeVoice")) {
-        legacy = native->value() == "True" ? VoiceMode::Community : VoiceMode::Bridge;
+        legacy = native->value() == "True" ? VoiceMode::Native : VoiceMode::Bridge;
     }
     const auto hold = raw.get("NativeHold");
     const bool alt = hold && hold->value() == "True";
-    const auto file = raw.get("VoiceSessionFile");
-    const std::string session = file ? file->value() : "";
     auto bridge = voiceProgram(false);
-    auto community = voiceProgram(true);
-    if (bridge != voiceHelper_ || community != communityHelper_
-        || (!mode_.voice().managed && (legacy != legacyVoiceMode_ || alt != legacyCommunityAlt_
-                                          || session != legacySessionFile_))) {
+    auto native = voiceProgram(true);
+    if (bridge != voiceHelper_ || native != nativeHelper_
+        || (!mode_.voice().managed && (legacy != legacyVoiceMode_ || alt != legacyNativeAlt_))) {
         cancelVoice();
     }
     legacyVoiceMode_ = legacy;
-    legacySessionFile_ = session;
-    legacyCommunityAlt_ = alt;
+    legacyNativeAlt_ = alt;
     voiceHelper_ = std::move(bridge);
-    communityHelper_ = std::move(community);
+    nativeHelper_ = std::move(native);
     // 仅在加载配置时检查。旧版同名包装脚本可能忽略参数，后台执行会误启动听写。
     char magic[4];
     std::error_code ec;
@@ -144,15 +139,14 @@ VoiceMode WindEngine::voiceMode() const
 bool WindEngine::voiceAvailable() const
 {
     const auto mode = voiceMode();
-    return mode == VoiceMode::Native
-        || !(mode == VoiceMode::Community ? communityHelper_ : voiceHelper_).empty();
+    return !(mode == VoiceMode::Native ? nativeHelper_ : voiceHelper_).empty();
 }
 
 bool WindEngine::voiceHoldEnabled() const
 {
     const auto& voice = mode_.voice();
-    return voice.shortcut || (voiceMode() == VoiceMode::Community
-        && (voice.managed ? voice.communityAlt : legacyCommunityAlt_));
+    return voice.shortcut || (voiceMode() == VoiceMode::Native
+        && (voice.managed ? voice.nativeAlt : legacyNativeAlt_));
 }
 
 void WindEngine::voiceStatus(const char* message)
@@ -262,7 +256,11 @@ void WindEngine::finishVoice(std::string text)
     }
     watchVoiceStandby();
     if (voiceRequest_ != VoiceRequest::Cancel && voiceTargetValid() && text.empty()) {
-        voiceError("未收到听写结果，请检查麦克风、网络及豆包语音授权");
+        if (voiceMode() == VoiceMode::Native && !voiceReady_) {
+            voiceError("原生听写启动失败，请检查录音设备和网络");
+        } else {
+            voiceError("未收到听写结果，请检查麦克风、网络及豆包语音授权");
+        }
         return;
     }
     bool commit = voiceRequest_ == VoiceRequest::Stop && voiceTargetValid()
@@ -282,20 +280,13 @@ bool WindEngine::startVoice(fcitx::InputContext* ic)
         return false;
     }
     voiceIC_ = ic->watch();
-    // 新服务自行读取清风配置，避免旧的本地路径覆盖用户新选择。
-    const auto file = mode == VoiceMode::Native && !mode_.voice().managed ? legacySessionFile_ : std::string{};
-    const auto helper = mode == VoiceMode::Native ? servicePath()
-        : mode == VoiceMode::Community ? communityHelper_ : voiceHelper_;
+    const auto helper = mode == VoiceMode::Native ? nativeHelper_ : voiceHelper_;
     voicePosition_ = position(ic);
     voiceRequest_ = VoiceRequest::Listen;
     standbyTimer_.reset();
     auto* standby = standbyPath_.empty() ? nullptr : &voiceStandby_;
     try {
-        voiceWorker_ = std::thread([this, mode, file, standby, helper]() {
-            VoiceTimeouts timeouts;
-            if (mode == VoiceMode::Native) {
-                timeouts.finishing = std::chrono::seconds(40);
-            }
+        voiceWorker_ = std::thread([this, mode, standby, helper]() {
             auto text = runVoice(helper, voiceRequest_, [this]() {
                 dispatcher_.schedule([this]() {
                     if (!voiceTargetValid()) {
@@ -306,7 +297,7 @@ bool WindEngine::startVoice(fcitx::InputContext* ic)
                                                     : "正在听写，再按快捷键结束，Esc 取消");
                     }
                 });
-            }, timeouts, mode, file, [this](std::string preview) {
+            }, {}, mode, [this](std::string preview) {
                 dispatcher_.schedule([this, preview = std::move(preview)] {
                     if (voiceRequest_ != VoiceRequest::Listen) {
                         return;

@@ -199,10 +199,9 @@ private:
     fcitx::TrackableObjectReference<fcitx::InputContext> currentIC_;
     fcitx::EventDispatcher dispatcher_;
     std::string voiceHelper_;
-    std::string communityHelper_;
+    std::string nativeHelper_;
     std::optional<VoiceMode> legacyVoiceMode_;
-    std::string legacySessionFile_;
-    bool legacyCommunityAlt_ = false;
+    bool legacyNativeAlt_ = false;
     bool voiceBridgeBinary_ = false;
     std::string standbyPath_;
     VoiceStandby voiceStandby_;
