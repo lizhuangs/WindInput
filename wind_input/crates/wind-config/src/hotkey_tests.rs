@@ -14,10 +14,10 @@ fn voice_input_only_claims_an_enabled_free_shortcut() {
     };
     assert_eq!(binding(&cfg), None);
     cfg.keys.voice_enabled = true;
-    for mode in ["cloud", "unknown"] {
-        cfg.keys.voice_mode = mode.into();
-        assert_eq!(binding(&cfg), None);
-    }
+    cfg.keys.voice_mode = "cloud".into();
+    assert!(binding(&cfg).is_some());
+    cfg.keys.voice_mode = "unknown".into();
+    assert_eq!(binding(&cfg), None);
     cfg.keys.voice_mode = "community".into();
     assert_eq!(binding(&cfg).is_some(), cfg!(target_os = "linux"));
     cfg.keys.voice_mode = "native".into();

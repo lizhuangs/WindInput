@@ -22,7 +22,7 @@ fn voice_mode_defaults_to_bridge_and_checks_choices() {
     assert!(!legacy.keys.voice_community_alt);
     assert!(!legacy.keys.voice_smart_organize);
     assert!(legacy.keys.voice_native_session.is_empty());
-    for mode in ["bridge", "native", "community"] {
+    for mode in ["bridge", "native", "community", "cloud"] {
         assert!(validate("keys.voice_mode", &toml::Value::from(mode)).is_ok());
     }
     assert!(validate("keys.voice_mode", &toml::Value::from("other")).is_err());

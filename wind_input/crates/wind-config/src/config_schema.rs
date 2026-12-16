@@ -601,7 +601,10 @@ static REGISTRY: &[ConfigField] = &[
     f("keys.quick_input_select", Str),
     f("keys.take_screenshot", Str),
     f("keys.voice_enabled", Bool),
-    f("keys.voice_mode", Enum(&["bridge", "native", "community"])),
+    f(
+        "keys.voice_mode",
+        Enum(&["bridge", "native", "community", "cloud"]),
+    ),
     f("keys.voice_native_session", Str),
     f("keys.voice_community_alt", Bool),
     f("keys.voice_smart_organize", Bool),

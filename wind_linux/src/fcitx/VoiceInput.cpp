@@ -262,7 +262,7 @@ void WindEngine::finishVoice(std::string text)
     }
     watchVoiceStandby();
     if (voiceRequest_ != VoiceRequest::Cancel && voiceTargetValid() && text.empty()) {
-        voiceError("未收到听写结果，请检查麦克风、网络及豆包语音授权");
+        voiceError("未收到听写结果，请检查麦克风、网络及语音授权");
         return;
     }
     bool commit = voiceRequest_ == VoiceRequest::Stop && voiceTargetValid()

@@ -14,14 +14,7 @@ impl Drop for Recorder {
 }
 
 pub(super) fn run() -> Option<()> {
-    let config = wind_config::Config::load(wind_config::Config::data_dir().as_deref()).ok()?;
-    let file = &config.keys.voice_native_session;
-    let session = if file.is_empty() {
-        wind_voice_asr::Session::for_capture()
-    } else {
-        wind_voice_asr::Session::for_capture_at(std::path::Path::new(file))
-    }
-    .ok()?;
+    let session = super::capture_session().ok()?;
     if !host_waiting(&std::io::stdin()) {
         return None;
     }

@@ -4986,10 +4986,10 @@ pub struct KeysConfig {
     #[serde(default = "default_take_screenshot")]
     pub take_screenshot: String,
 
-    /// 允许当前输入法启动豆包听写。
+    /// 允许当前输入法启动听写。
     #[serde(default)]
     pub voice_enabled: bool,
-    /// bridge 通过豆包输入法听写，native 使用授权会话，community 使用 Linux 社区桥接。
+    /// bridge 使用豆包输入法，native 使用设备会话，community 使用社区桥接，cloud 使用本机云服务配置。
     #[serde(default = "default_voice_mode")]
     pub voice_mode: String,
     /// Linux 原生听写会话文件绝对路径，留空沿用环境变量。

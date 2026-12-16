@@ -1176,8 +1176,8 @@ take_screenshot = "ctrl+shift+f11"
 
 # 启用清风的语音输入快捷键。识别时会联网发送语音。
 voice_enabled = false
-# bridge 使用豆包输入法，native 使用已授权的设备会话，community 使用 Linux 社区豆包桥接。
-# 云端模式尚未开放，不能将 cloud 设为当前模式。
+# bridge 使用豆包输入法，native 使用豆包授权会话，community 使用 Linux 社区豆包桥接。
+# cloud 使用设置页单独保存的火山引擎或阿里云授权。
 voice_mode = "bridge"
 # Linux 原生模式使用的会话文件绝对路径，留空沿用环境变量。
 voice_native_session = ""

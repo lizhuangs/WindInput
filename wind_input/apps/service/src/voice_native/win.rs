@@ -70,14 +70,14 @@ fn session(packet: *mut Packet) -> bool {
     let Some(status) = Status::new() else {
         return false;
     };
-    let authorization = thread::spawn(wind_voice_asr::Session::for_capture);
+    let authorization = thread::spawn(super::capture_session);
     let mut shown = false;
     while !authorization.is_finished() {
         if state.load(Ordering::Acquire) != BOUND || !foreground() {
             return false;
         }
         if !shown && start.elapsed() > Duration::from_millis(300) {
-            status.show("正在检查豆包设备授权…");
+            status.show("正在检查语音授权…");
             shown = true;
         }
         status.tick();
@@ -87,8 +87,8 @@ fn session(packet: *mut Packet) -> bool {
         .unwrap_or(Err("Voice authorization failed"))
     {
         Ok(session) => session,
-        Err(wind_voice_asr::EXPIRED) => return status.error("豆包设备会话已过期，请更新授权"),
-        Err(_) => return status.error("豆包设备授权不可用，请检查会话文件和续期设置"),
+        Err(wind_voice_asr::EXPIRED) => return status.error("语音会话已过期，请更新授权"),
+        Err(_) => return status.error("语音授权不可用，请检查会话文件和续期设置"),
     };
     if state.load(Ordering::Acquire) != BOUND || !foreground() {
         return false;
@@ -147,7 +147,7 @@ fn session(packet: *mut Packet) -> bool {
     if state.load(Ordering::Acquire) != STOPPING || !foreground() {
         return false;
     }
-    status.show("豆包语音识别中…");
+    status.show("语音识别中…");
     let started = Instant::now();
     while !request.is_finished() {
         if state.load(Ordering::Acquire) != STOPPING
@@ -357,9 +357,9 @@ impl Status {
 
     fn recognition_error(&self, error: &str) -> bool {
         self.error(match error {
-            wind_voice_asr::EXPIRED => "豆包设备会话已过期，请更新授权",
-            wind_voice_asr::REJECTED => "豆包拒绝了听写请求，请检查设备授权",
-            _ => "识别失败，请检查网络和豆包设备会话",
+            wind_voice_asr::EXPIRED => "语音会话已过期，请更新授权",
+            wind_voice_asr::REJECTED => "服务拒绝了听写请求，请检查语音授权",
+            _ => "识别失败，请检查网络和语音会话",
         })
     }
 

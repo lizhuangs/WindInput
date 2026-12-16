@@ -1333,7 +1333,7 @@ impl MessageHandler for Coordinator {
             if action == "voice_input" {
                 let rt = self.rt();
                 if let Some(helper) = &rt.voice_helper {
-                    if rt.config.keys.voice_mode == "native" {
+                    if matches!(rt.config.keys.voice_mode.as_str(), "native" | "cloud") {
                         let arg = format!("--voice-native {}", data.key_code);
                         self.push_shell_exec(helper, &arg, "", "", "");
                     } else {

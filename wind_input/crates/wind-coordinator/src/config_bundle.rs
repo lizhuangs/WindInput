@@ -320,7 +320,7 @@ impl ConfigBundle {
             std::env::current_exe()
                 .ok()
                 .map(|exe| {
-                    if config.keys.voice_mode == "native" {
+                    if matches!(config.keys.voice_mode.as_str(), "native" | "cloud") {
                         exe
                     } else {
                         exe.with_file_name("wind_voice.exe")
@@ -336,7 +336,7 @@ impl ConfigBundle {
         let voice_flags = 0x0800_0000
             | 0x0080_0000
             | match config.keys.voice_mode.as_str() {
-                "native" => 0x0400_0000,
+                "native" | "cloud" => 0x0400_0000,
                 "community" => {
                     0x0200_0000
                         | if config.keys.voice_community_alt {

@@ -650,9 +650,9 @@ impl Compiler {
         // 同一个键可能既是切换键又是选词键（同 hash 两条登记）：TSF 白名单是集合、重复无害；
         // 服务端切换只认 action=="toggle_mode"，别用「key_up 里有这个 key_code」当切换判据。
 
-        // 预留或未知模式不能回落到桥接，也不能吞掉应用快捷键。
+        // 未知模式不能回落到桥接，也不能吞掉应用快捷键。
         if h.voice_enabled
-            && (matches!(h.voice_mode.as_str(), "bridge" | "native")
+            && (matches!(h.voice_mode.as_str(), "bridge" | "native" | "cloud")
                 || (cfg!(target_os = "linux") && h.voice_mode == "community"))
             && let Some(raw) = parse_voice_hotkey(&h.voice_input)
             && result.match_key_down(raw).is_none()

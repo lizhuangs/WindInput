@@ -23,6 +23,8 @@ fn voice_backend_survives_unbound_shortcut() {
     cfg.keys.voice_enabled = true;
     let key = hotkey::parse_voice_hotkey(&cfg.keys.voice_input).unwrap();
     assert_eq!(flags(&cfg), [0x0b80_0000 | key]);
+    cfg.keys.voice_mode = "cloud".into();
+    assert_eq!(flags(&cfg), [0x0c80_0000 | key]);
     cfg.keys.voice_mode = "native".into();
     assert_eq!(flags(&cfg), [0x0c80_0000 | key]);
 }
