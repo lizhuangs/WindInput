@@ -220,7 +220,7 @@ fn synthetic_offline_round_trip() {
 
 // 只有显式启用联网且提供外部授权时才允许发合成样本，不打印结果。
 #[test]
-#[ignore = "sends synthetic speech to Doubao with an authorized session"]
+#[ignore = "sends synthetic speech to the selected provider with an authorized session"]
 fn synthetic_online_transcription() {
     assert!(std::env::var("WIND_VOICE_ALLOW_ONLINE_SYNTHETIC").as_deref() == Ok("1"));
     let pcm = synthetic_pcm();
@@ -377,4 +377,22 @@ fn rejects_unsafe_text_and_mixed_interim_flags() {
     let mut transcript = Transcript::default();
     transcript.update(mixed).unwrap();
     assert!(transcript.text.is_empty());
+}
+
+// 单密钥模式和自定义网关共用同一握手，端口和资源 ID 由用户配置。
+#[test]
+fn cloud_volc_api_key_handshake() {
+    let endpoint = "wss://speech.example.org:8443/sauc";
+    let session = Session::cloud(
+        endpoint.into(),
+        "fixture".into(),
+        "custom-resource".into(),
+        Some(String::new()),
+    )
+    .unwrap();
+    let request = session.handshake().unwrap();
+    assert_eq!(request.uri(), endpoint);
+    assert_eq!(request.headers()["X-Api-Resource-Id"], "custom-resource");
+    assert_eq!(request.headers()["X-Api-Key"], "fixture");
+    assert!(request.headers()["X-Api-Key"].is_sensitive());
 }

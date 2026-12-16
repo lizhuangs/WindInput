@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+flate2 = "1"
 opus = "0.4"
 prost = "0.14"
 # 为 tungstenite 的 rustls 连接选择与同步客户端一致的加密实现。

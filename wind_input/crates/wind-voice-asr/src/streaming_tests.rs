@@ -27,12 +27,10 @@ fn command(socket: &mut WebSocket<TcpStream>) -> Command {
     Command::decode(socket.read().unwrap().into_data()).unwrap()
 }
 
-// 用回环 WebSocket 验证帧在 stop 前确实已上网，最终确认之前不能返回文字。
-#[test]
-fn live_round_trip() {
+fn loopback(session: Session) -> (VoiceStream, WebSocket<TcpStream>) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let addr = listener.local_addr().unwrap();
-    let mut stream = VoiceStream::spawn(move |source| {
+    let stream = VoiceStream::spawn(move |source| {
         let timing = Timing {
             deadline: Cell::new(Instant::now() + Duration::from_secs(3)),
             polling: Cell::new(false),
@@ -46,12 +44,19 @@ fn live_round_trip() {
             Role::Client,
             None,
         );
-        exchange_source(&mut ws, &fixture(), source, "test", &timing)
+        exchange_source(&mut ws, &session, source, "test", &timing)
     })
     .unwrap();
     let (conn, _) = listener.accept().unwrap();
     conn.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-    let mut server = WebSocket::from_raw_socket(conn, Role::Server, None);
+    let server = WebSocket::from_raw_socket(conn, Role::Server, None);
+    (stream, server)
+}
+
+// 用回环 WebSocket 验证帧在 stop 前确实已上网，最终确认之前不能返回文字。
+#[test]
+fn live_round_trip() {
+    let (mut stream, mut server) = loopback(fixture());
     assert_eq!(command(&mut server).method, "StartTask");
     reply(&mut server, "TaskStarted", "");
     assert_eq!(command(&mut server).method, "StartSession");
@@ -148,4 +153,98 @@ fn early_rejection_is_not_a_final_result() {
         thread::yield_now();
     }
     assert_eq!(stream.finish(), Err(crate::REJECTED));
+}
+
+// FunASR 在停录前接收 PCM，同句确认覆盖旧值，结束事件才允许上屏。
+#[test]
+fn cloud_aliyun_live() {
+    let session = Session::cloud(
+        "wss://speech.example.org:8443/api".into(),
+        "fixture".into(),
+        "fun-asr-realtime".into(),
+        None,
+    )
+    .unwrap();
+    let request = session.handshake().unwrap();
+    assert_eq!(request.uri().host(), Some("speech.example.org"));
+    assert_eq!(request.headers()["authorization"], "Bearer fixture");
+    let (mut stream, mut server) = loopback(session);
+    let start: serde_json::Value =
+        serde_json::from_str(server.read().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(start["payload"]["model"], "fun-asr-realtime");
+    let event = |name: &str, id: u32, text: &str| {
+        let event = serde_json::json!({
+            "header":{"task_id":"test","event":name},
+            "payload":{"output":{"sentence":{"sentence_id":id,"text":text,"sentence_end":true}}}
+        });
+        Message::text(event.to_string())
+    };
+    server.send(event("task-started", 0, "")).unwrap();
+    stream.push(&[7; 3840]).unwrap();
+    assert_eq!(server.read().unwrap(), Message::binary(vec![7; 3200]));
+    server.send(event("result-generated", 0, "你好")).unwrap();
+    stream.stop().unwrap();
+    assert_eq!(server.read().unwrap(), Message::binary(vec![7; 640]));
+    assert!(
+        server
+            .read()
+            .unwrap()
+            .to_text()
+            .unwrap()
+            .contains("finish-task")
+    );
+    server.send(event("result-generated", 0, "你好，")).unwrap();
+    server.send(event("result-generated", 1, "世界。")).unwrap();
+    server.send(event("task-finished", 0, "")).unwrap();
+    assert_eq!(stream.finish().unwrap(), "你好，世界。");
+}
+
+// 火山首包携带配置，末包为负序号，整段终稿替换中间快照。
+#[test]
+fn cloud_volc_live() {
+    use flate2::{Compression, read::GzDecoder, write::GzEncoder};
+    use std::io::{Read, Write};
+    let session = Session::cloud(
+        "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async".into(),
+        "fixture".into(),
+        "volc.seedasr.sauc.duration".into(),
+        Some("123".into()),
+    )
+    .unwrap();
+    let request = session.handshake().unwrap();
+    assert_eq!(request.uri().host(), Some("openspeech.bytedance.com"));
+    assert_eq!(request.headers()["X-Api-App-Key"], "123");
+    let (mut stream, mut server) = loopback(session);
+    let response = |flags, text: &str| {
+        let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
+        gzip.write_all(
+            serde_json::json!({"result":{"text":text}})
+                .to_string()
+                .as_bytes(),
+        )
+        .unwrap();
+        let data = gzip.finish().unwrap();
+        let mut packet = vec![0x11, flags, 0x11, 0, 0, 0, 0, 1];
+        packet.extend((data.len() as u32).to_be_bytes());
+        packet.extend(data);
+        Message::binary(packet)
+    };
+    let config = server.read().unwrap().into_data();
+    assert_eq!(&config[..8], &[17, 17, 17, 0, 0, 0, 0, 1]);
+    let start: serde_json::Value = serde_json::from_reader(GzDecoder::new(&config[12..])).unwrap();
+    assert_eq!(start["audio"]["rate"], 16000);
+    server.send(response(0x91, "")).unwrap();
+    stream.push(&[3; 3840]).unwrap();
+    let audio = server.read().unwrap().into_data();
+    assert_eq!(&audio[4..8], &2i32.to_be_bytes());
+    let mut pcm = Vec::new();
+    GzDecoder::new(&audio[12..]).read_to_end(&mut pcm).unwrap();
+    assert_eq!(pcm, vec![3; 3200]);
+    server.send(response(0x91, "中间结果")).unwrap();
+    stream.stop().unwrap();
+    let last = server.read().unwrap().into_data();
+    assert_eq!(last[1], 0x23);
+    assert_eq!(&last[4..8], &(-3i32).to_be_bytes());
+    server.send(response(0x93, "最终结果")).unwrap();
+    assert_eq!(stream.finish().unwrap(), "最终结果");
 }

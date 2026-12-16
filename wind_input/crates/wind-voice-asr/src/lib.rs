@@ -1,5 +1,6 @@
-//! 豆包输入法语音协议。设备会话由显式指定的文件或可信授权程序提供。
+//! 豆包与云服务语音协议。设备会话由显式指定的文件或可信授权程序提供。
 mod authorization;
+mod cloud;
 mod streaming;
 use opus::{Application, Channels, Encoder};
 use prost::Message as ProtoMessage;
@@ -32,10 +33,24 @@ const CODEC: &str = "Audio encoding failed";
 
 /// 只使用用户显式指定的会话。会话内容不得进入日志、命令行或同步配置。
 pub struct Session {
+    provider: Provider,
     aid: String,
     device: String,
     token: String,
     expires_at: Option<u64>,
+}
+
+enum Provider {
+    Doubao,
+    Volc {
+        endpoint: String,
+        app_id: String,
+        resource: String,
+    },
+    Aliyun {
+        endpoint: String,
+        model: String,
+    },
 }
 
 impl Session {
@@ -102,7 +117,11 @@ impl Session {
             .get("expires_at")
             .map(|v| v.as_u64().ok_or(SESSION))
             .transpose()?;
+        if body.get("provider").is_some_and(|p| p != "doubao") {
+            return Err(SESSION);
+        }
         Ok(Self {
+            provider: Provider::Doubao,
             aid: number("aid")?,
             device: number("device_id")?,
             token: token.to_owned(),
@@ -129,6 +148,9 @@ impl Session {
 
     fn handshake(&self) -> Result<Request, &'static str> {
         self.check_expiry()?;
+        if !matches!(self.provider, Provider::Doubao) {
+            return cloud::handshake(self);
+        }
         let uri = format!("{ENDPOINT}?aid={}&device_id={}", self.aid, self.device);
         let mut request = uri.into_client_request().map_err(|_| NETWORK)?;
         for (key, value) in [
@@ -151,7 +173,7 @@ impl Session {
         self.request(Source::Recorded(pcm))
     }
 
-    /// 只申请任务和识别会话，收到两次明确确认后结束，全程不发送音频。
+    /// 等待服务端确认任务或配置，全程不发送音频。
     pub fn verify(&self) -> Result<(), &'static str> {
         self.request(Source::Verify).map(|_| ())
     }
@@ -161,7 +183,7 @@ impl Session {
         let request = self.handshake()?;
         let host = request.uri().host().ok_or(NETWORK)?;
         let deadline = Instant::now() + Duration::from_secs(16);
-        let stream = (host, 443)
+        let stream = (host, request.uri().port_u16().unwrap_or(443))
             .to_socket_addrs()
             .map_err(|_| NETWORK)?
             .find_map(|addr| {
@@ -285,11 +307,10 @@ struct Reply {
     payload: String,
 }
 
-fn receive<S: Read + Write>(
+fn read_message<S: Read + Write>(
     socket: &mut WebSocket<S>,
-    id: &str,
     poll: bool,
-) -> Result<Option<Reply>, &'static str> {
+) -> Result<Option<Message>, &'static str> {
     for _ in 0..32 {
         let message = match socket.read() {
             Ok(message) => message,
@@ -305,21 +326,32 @@ fn receive<S: Read + Write>(
             Err(_) => return Err(NETWORK),
         };
         match message {
-            Message::Binary(data) => {
-                let reply = Reply::decode(data).map_err(|_| INVALID)?;
-                if !reply.id.is_empty() && reply.id != id {
-                    return Err(INVALID);
-                }
-                if matches!(reply.kind.as_str(), "TaskFailed" | "SessionFailed") {
-                    return Err(REJECTED);
-                }
-                return Ok(Some(reply));
-            }
             Message::Ping(_) | Message::Pong(_) => continue,
-            _ => return Err(INVALID),
+            _ => return Ok(Some(message)),
         }
     }
     Err(INVALID)
+}
+
+fn receive<S: Read + Write>(
+    socket: &mut WebSocket<S>,
+    id: &str,
+    poll: bool,
+) -> Result<Option<Reply>, &'static str> {
+    match read_message(socket, poll)? {
+        None => Ok(None),
+        Some(Message::Binary(data)) => {
+            let reply = Reply::decode(data).map_err(|_| INVALID)?;
+            if !reply.id.is_empty() && reply.id != id {
+                return Err(INVALID);
+            }
+            if matches!(reply.kind.as_str(), "TaskFailed" | "SessionFailed") {
+                return Err(REJECTED);
+            }
+            Ok(Some(reply))
+        }
+        _ => Err(INVALID),
+    }
 }
 
 #[derive(Default)]
@@ -402,6 +434,9 @@ fn exchange_source<S: Read + Write>(
     id: &str,
     timing: &Timing,
 ) -> Result<String, &'static str> {
+    if !matches!(session.provider, Provider::Doubao) {
+        return cloud::exchange(socket, session, source, id, timing);
+    }
     let command = |method: &str, payload: String| Command {
         id: id.into(),
         service: "ASR".into(),
@@ -465,8 +500,8 @@ fn exchange_source<S: Read + Write>(
         let frame = source.next(frames)?;
         session.check_expiry()?;
         let mut samples = [0i16; FRAME_BYTES / 2];
-        for (sample, pair) in samples.iter_mut().zip(frame.pcm.chunks_exact(2)) {
-            *sample = i16::from_le_bytes([pair[0], pair[1]]);
+        for (sample, pair) in samples.iter_mut().zip(frame.pcm.as_chunks::<2>().0) {
+            *sample = i16::from_le_bytes(*pair);
         }
         let metadata = json!({"extra":{}, "timestamp_ms":first + frames as u64 * 20});
         let mut audio = command("TaskRequest", metadata.to_string());
